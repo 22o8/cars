@@ -1,51 +1,263 @@
 <script setup lang="ts">
-const { companies, create } = useTransactions(); const router=useRouter()
-const form=reactive({companyId:'',driverName:'',vehicleNumber:'',goods:'',unifiedProcedureNo:'',notes:'',needsVeterinary:false,needsAgriculture:false})
-const selectedCompany=computed(()=>companies.value.find(c=>c.id===form.companyId))
-const completeFields=computed(()=>[form.companyId,form.driverName,form.vehicleNumber,form.goods].filter(Boolean).length)
-function submit(){if(!form.companyId||!form.driverName||!form.vehicleNumber||!form.goods)return alert('أكمل الحقول الأساسية');const tx=create(form);router.push(`/transactions/${tx.id}`)}
+import type { Attachment, TransactionDirection } from '~/types'
+import { matchCompany } from '~/utils/companyMatch'
+
+const { companies, createMany, addCompany } = useTransactions()
+const { currentUser } = useAuth()
+const { isAdmin, canSee } = useSession()
+const { saveFile, openFile } = useFileStore()
+const { splitIntoDocuments, scan } = useScanner()
+const router = useRouter()
+
+const mode = ref<'single' | 'batch'>('single')
+const toast = ref('')
+function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 2800) }
+
+// ---------- معاملة واحدة / عدد معاملات لنفس الشركة ----------
+interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string }
+let rowSeq = 0
+const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '' })
+const form = reactive({ companyId: '', direction: '' as '' | TransactionDirection, unifiedProcedureNo: '', notes: '', needsVeterinary: false, needsAgriculture: false })
+const rows = ref<Row[]>([newRow()])
+const count = ref(1)
+const scannedCompany = ref('')
+watch(count, n => {
+  const c = Math.max(1, Math.min(20, Math.floor(Number(n) || 1)))
+  while (rows.value.length < c) rows.value.push(newRow())
+  if (rows.value.length > c) rows.value.splice(c)
+})
+const selectedCompany = computed(() => companies.value.find(c => c.id === form.companyId))
+const sortedCompanies = computed(() => [...companies.value].sort((a, b) => a.name.localeCompare(b.name, 'ar')))
+const ready = computed(() => !!form.companyId && !!form.direction && rows.value.every(r => r.driverName.trim() && r.vehicleNumber.trim() && r.files.length))
+
+async function attach(blob: Blob, name: string, mime: string): Promise<Attachment> {
+  const id = 'file_' + crypto.randomUUID()
+  await saveFile(id, blob)
+  return { id, name, mime, size: blob.size, category: 'transaction-doc', stageKey: 'created', createdAt: new Date().toISOString(), uploadedBy: currentUser.value.name }
+}
+
+function applyCompany(name: string) {
+  if (!name) return
+  const m = matchCompany(name, companies.value)
+  if (m) { form.companyId = m.id; scannedCompany.value = '' } else if (!form.companyId) scannedCompany.value = name
+}
+
+async function addFilesToRow(row: Row, e: Event, doScan: boolean) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || []); input.value = ''
+  if (!files.length) return
+  row.scanning = true; row.scanMsg = doScan ? 'جاري قراءة المستند…' : 'جاري رفع الملفات…'
+  try {
+    for (const f of files) {
+      const docs = await splitIntoDocuments(f)
+      if (doScan && docs.length > 1 && rows.value.length === 1) row.scanMsg = `الملف فيه ${docs.length} صفحات. لعدة معاملات استخدم "أكثر من معاملة".`
+      // الملف الأصلي كاملاً يُرفق بالمعاملة
+      row.files.push(await attach(f.type === 'application/pdf' ? f : docs[0]!.blob, f.name, f.type || docs[0]!.mime))
+      if (doScan) {
+        const [first] = await scan(docs[0]!.blob, docs[0]!.mime)
+        if (first) {
+          if (first.driverName) row.driverName = first.driverName
+          if (first.vehicleNumber) row.vehicleNumber = first.vehicleNumber
+          if (first.direction && !form.direction) form.direction = first.direction
+          applyCompany(first.companyName)
+          row.scanMsg = 'تمت القراءة. راجع الحقول قبل الإنشاء.'
+        } else row.scanMsg = 'لم تُقرأ حقول من المستند؛ أكملها يدوياً.'
+        doScan = false
+      }
+    }
+    if (!doScan && row.scanMsg.startsWith('جاري')) row.scanMsg = ''
+  } catch (err: any) {
+    row.scanMsg = err?.data?.statusMessage || 'تعذرت قراءة المستند؛ الملف مرفق ويمكنك إكمال الحقول يدوياً.'
+  } finally { row.scanning = false }
+}
+function removeFile(row: Row, id: string) { row.files = row.files.filter(f => f.id !== id) }
+
+function addScannedCompany() {
+  if (!scannedCompany.value) return
+  const c = addCompany(scannedCompany.value, '')
+  form.companyId = c.id; scannedCompany.value = ''
+  notify('أضيفت الشركة. أضف رمزها لاحقاً من صفحة الشركات.')
+}
+
+function submit() {
+  if (!form.companyId) return alert('اختر شركة العميل')
+  if (!form.direction) return alert('اختر نوع المعاملة: استيراد أو تصدير')
+  const bad = rows.value.findIndex(r => !r.driverName.trim() || !r.vehicleNumber.trim())
+  if (bad >= 0) return alert(`أكمل اسم السائق ورقم السيارة للمعاملة ${bad + 1}`)
+  const noFile = rows.value.findIndex(r => !r.files.length)
+  if (noFile >= 0) return alert(`ارفع صورة أو PDF للمعاملة ${noFile + 1}`)
+  const created = createMany(rows.value.map(r => ({
+    companyId: form.companyId, direction: form.direction as TransactionDirection,
+    driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim(),
+    unifiedProcedureNo: form.direction === 'import' ? form.unifiedProcedureNo : '', notes: form.notes,
+    needsVeterinary: form.direction === 'import' && form.needsVeterinary, needsAgriculture: form.direction === 'import' && form.needsAgriculture,
+    attachments: r.files
+  })))
+  if (created.length === 1) router.push(`/transactions/${created[0]!.id}`)
+  else { notify(`تم إنشاء ${created.length} معاملات`); router.push('/transactions') }
+}
+
+// ---------- سكنر جماعي ومسودات ----------
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; direction: TransactionDirection; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+const drafts = ref<Draft[]>([])
+const batchDirection = ref<TransactionDirection>('export')
+const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
+const batchBusy = ref(false)
+
+async function loadDrafts() { try { drafts.value = ((await $fetch('/api/drafts', { cache: 'no-store' as any })) as any).drafts } catch {} }
+watch(mode, m => { if (m === 'batch') void loadDrafts() })
+
+async function batchUpload(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files || []); input.value = ''
+  if (!files.length) return
+  batchBusy.value = true
+  const made: any[] = []
+  try {
+    for (const f of files) {
+      let docs: { blob: Blob; name: string; mime: string }[] = []
+      try { docs = await splitIntoDocuments(f) } catch { batchItems.value.push({ name: f.name, state: 'err', msg: 'ملف تالف أو غير مدعوم' }); continue }
+      for (const d of docs) {
+        const item = reactive({ name: d.name, state: 'run' as 'run' | 'ok' | 'err', msg: 'جاري القراءة…' })
+        batchItems.value.push(item)
+        try {
+          const att = await attach(d.blob, d.name, d.mime)
+          let r: any = {}
+          try { r = (await scan(d.blob, d.mime))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
+          const company = r.companyName ? matchCompany(r.companyName, companies.value) : null
+          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', direction: r.direction || batchDirection.value, attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          item.state = r.driverName || r.vehicleNumber ? 'ok' : 'err'
+          if (item.state === 'ok') item.msg = [r.driverName, r.vehicleNumber].filter(Boolean).join(' · ')
+          else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
+        } catch { item.state = 'err'; item.msg = 'تعذر رفع الملف' }
+      }
+    }
+    if (made.length) await $fetch('/api/drafts', { method: 'POST', body: { drafts: made } })
+    await loadDrafts()
+    notify(isAdmin.value ? `أضيفت ${made.length} مسودة للمراجعة` : `أُرسلت ${made.length} مسودة لمدير النظام للمراجعة`)
+  } catch (err: any) { alert(err?.data?.statusMessage || 'تعذر حفظ المسودات') } finally { batchBusy.value = false }
+}
+
+async function saveDraftEdit(d: Draft) { try { await $fetch('/api/drafts', { method: 'POST', body: d }) } catch {} }
+async function createFromDraft(d: Draft) {
+  if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
+  if (!d.driverName.trim() || !d.vehicleNumber.trim()) return alert('أكمل اسم السائق ورقم السيارة')
+  if (!d.attachment) return alert('المسودة بلا ملف مرفق')
+  createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: '',
+    attachments: [{ ...d.attachment, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
+  await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
+  drafts.value = drafts.value.filter(x => x.id !== d.id)
+  notify('تم إنشاء المعاملة')
+}
+async function rejectDraft(d: Draft) {
+  if (!confirm('حذف هذه المسودة؟')) return
+  await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
+  drafts.value = drafts.value.filter(x => x.id !== d.id)
+}
+function addDraftCompany(d: Draft) {
+  if (!d.scannedCompanyName) return
+  const c = addCompany(d.scannedCompanyName, ''); d.companyId = c.id; void saveDraftEdit(d)
+}
 </script>
+
 <template>
 <section class="create-page">
   <header class="ops-header create-header">
-    <div><div class="eyebrow">استقبال السائق</div><h1>إنشاء معاملة جديدة</h1><p>سجّل بيانات الوصول الأساسية فقط. بقية المعلومات تُستكمل تلقائياً أثناء رحلة المعاملة.</p></div>
+    <div><div class="eyebrow">استقبال المعاملات</div><h1>إنشاء معاملة جديدة</h1><p>امسح المستند ليُملأ الشركة والسائق ورقم السيارة تلقائياً، أو أدخلها يدوياً.</p></div>
     <NuxtLink to="/transactions" class="btn ghost">الرجوع لساحة العمل</NuxtLink>
   </header>
 
-  <form class="create-layout" @submit.prevent="submit">
-    <main class="card create-form-card">
-      <div class="form-section-head"><div><span>01</span><div><h2>بيانات الشركة</h2><p>اختر الشركة المسجلة في قاعدة النظام.</p></div></div></div>
+  <div class="create-layout">
+    <main v-if="mode === 'single'" class="card create-form-card">
+      <div class="form-section-head"><div><span>01</span><div><h2>شركة العميل ونوع المعاملة</h2><p>إذا مسحت المستند تُختار الشركة تلقائياً عند تطابق الاسم.</p></div></div></div>
       <div class="form-grid create-grid">
-        <div class="field wide"><label>الشركة <em>مطلوب</em></label><select v-model="form.companyId" class="input"><option value="">اختر الشركة</option><option v-for="c in companies" :key="c.id" :value="c.id">{{c.name}} {{c.code?`— ${c.code}`:''}}</option></select></div>
-        <div class="field"><label>رقم الإجراء الموحد <span>اختياري</span></label><input v-model="form.unifiedProcedureNo" class="input" placeholder="يُضاف لاحقاً إذا لم يكن جاهزاً"></div>
+        <div class="field"><label>الشركة <em>مطلوب</em></label><select v-model="form.companyId" class="input"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{c.name}} {{c.code?`— ${c.code}`:''}}</option></select></div>
+        <div class="field"><label>عدد المعاملات لهذه الشركة</label><input v-model.number="count" class="input" type="number" min="1" max="20"></div>
+      </div>
+      <div v-if="scannedCompany" class="scan-hint">الاسم المقروء من المستند: <b>{{scannedCompany}}</b> — غير موجود في الشركات. اختره من القائمة<button v-if="canSee('companies')" type="button" class="btn mini" @click="addScannedCompany">أو أضفه كشركة جديدة</button></div>
+      <div class="direction-switch" role="radiogroup" aria-label="نوع المعاملة">
+        <button type="button" :class="{on: form.direction==='import'}" @click="form.direction='import'"><b>استيراد</b><small>مراحل الاستيراد</small></button>
+        <button type="button" :class="{on: form.direction==='export'}" @click="form.direction='export'"><b>تصدير</b><small>مراحل التصدير</small></button>
       </div>
 
       <div class="form-divider"></div>
-      <div class="form-section-head"><div><span>02</span><div><h2>بيانات السائق والحمل</h2><p>المعلومات الموجودة عند دخول السيارة للمنفذ.</p></div></div></div>
-      <div class="form-grid create-grid">
-        <div class="field"><label>اسم السائق <em>مطلوب</em></label><input v-model="form.driverName" class="input" autocomplete="off" placeholder="الاسم كما هو في المستند"></div>
-        <div class="field"><label>رقم السيارة <em>مطلوب</em></label><input v-model="form.vehicleNumber" class="input ltr-field" autocomplete="off" placeholder="رقم المركبة"></div>
-        <div class="field"><label>البضاعة <em>مطلوب</em></label><input v-model="form.goods" class="input" autocomplete="off" placeholder="وصف مختصر للبضاعة"></div>
+      <div class="form-section-head"><div><span>02</span><div><h2>{{ rows.length > 1 ? `المعاملات (${rows.length})` : 'السائق والسيارة والمستند' }}</h2><p>كل معاملة تحتاج صورة أو PDF خاص بها.</p></div></div></div>
+      <div class="tx-rows">
+        <article v-for="(r, i) in rows" :key="r.key" class="tx-row-card">
+          <div class="tx-row-head"><b v-if="rows.length > 1">معاملة {{ i + 1 }}</b>
+            <div class="scan-actions">
+              <label class="btn primary mini" :class="{disabled: r.scanning}">📄 مسح مستند<input type="file" accept="application/pdf,image/*" hidden :disabled="r.scanning" @change="addFilesToRow(r, $event, true)"></label>
+              <label class="btn mini" :class="{disabled: r.scanning}">📷 الكاميرا<input type="file" accept="image/*" capture="environment" hidden :disabled="r.scanning" @change="addFilesToRow(r, $event, true)"></label>
+              <label class="btn ghost mini" :class="{disabled: r.scanning}">إرفاق بدون قراءة<input type="file" accept="application/pdf,image/*" multiple hidden :disabled="r.scanning" @change="addFilesToRow(r, $event, false)"></label>
+            </div>
+          </div>
+          <p v-if="r.scanMsg" class="scan-msg" :class="{busy: r.scanning}">{{ r.scanMsg }}</p>
+          <div class="form-grid create-grid">
+            <div class="field"><label>اسم السائق <em>مطلوب</em></label><input v-model="r.driverName" class="input" autocomplete="off"></div>
+            <div class="field"><label>رقم السيارة <em>مطلوب</em></label><input v-model="r.vehicleNumber" class="input" autocomplete="off"></div>
+            <div class="field"><label>البضاعة <span>اختياري</span></label><input v-model="r.goods" class="input" autocomplete="off"></div>
+          </div>
+          <div class="row-files">
+            <button v-for="f in r.files" :key="f.id" type="button" class="file-chip" @click="openFile(f.id)">{{ f.mime === 'application/pdf' ? 'PDF' : 'صورة' }} · {{ f.name }}<span @click.stop="removeFile(r, f.id)">×</span></button>
+            <span v-if="!r.files.length" class="file-missing">لا يوجد مستند مرفق بعد</span>
+          </div>
+        </article>
       </div>
+
+      <template v-if="form.direction === 'import'">
+        <div class="form-divider"></div>
+        <div class="form-section-head"><div><span>03</span><div><h2>خيارات الاستيراد</h2><p>اختيارية.</p></div></div></div>
+        <div class="form-grid create-grid"><div class="field"><label>رقم الإجراء الموحد <span>اختياري</span></label><input v-model="form.unifiedProcedureNo" class="input ltr-field"></div></div>
+        <div class="inspection-options">
+          <label :class="{checked:form.needsVeterinary}"><input v-model="form.needsVeterinary" type="checkbox"><span><b>فحص البيطرة</b><small>للبضائع الخاضعة للفحص البيطري</small></span></label>
+          <label :class="{checked:form.needsAgriculture}"><input v-model="form.needsAgriculture" type="checkbox"><span><b>فحص الزراعة</b><small>للبضائع الخاضعة للفحص الزراعي</small></span></label>
+        </div>
+      </template>
+      <div class="field notes-field"><label>ملاحظات <span>اختياري</span></label><textarea v-model="form.notes" class="input" rows="2"></textarea></div>
+      <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn primary large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submit">{{ rows.length > 1 ? `إنشاء ${rows.length} معاملات` : 'إنشاء المعاملة' }}</button></div>
+    </main>
+
+    <main v-else class="card create-form-card">
+      <div class="form-section-head"><div><span>01</span><div><h2>سكنر لمجموعة معاملات</h2><p>ارفع عدة ملفات PDF أو صور. كل صفحة تُعامل كمعاملة مستقلة وتُحفظ كمسودة.</p></div></div></div>
+      <div class="batch-bar">
+        <div class="field"><label>النوع إذا لم يُقرأ من المستند</label><select v-model="batchDirection" class="input"><option value="export">تصدير</option><option value="import">استيراد</option></select></div>
+        <label class="btn primary large" :class="{disabled: batchBusy}">{{ batchBusy ? 'جاري القراءة…' : 'اختيار الملفات' }}<input type="file" accept="application/pdf,image/*" multiple hidden :disabled="batchBusy" @change="batchUpload"></label>
+      </div>
+      <ul v-if="batchItems.length" class="batch-progress">
+        <li v-for="(b, i) in batchItems" :key="i" :class="b.state"><span>{{ b.state === 'ok' ? '✓' : b.state === 'err' ? '!' : '…' }}</span><b>{{ b.name }}</b><small>{{ b.msg }}</small></li>
+      </ul>
 
       <div class="form-divider"></div>
-      <div class="form-section-head"><div><span>03</span><div><h2>فحوص وملاحظات</h2><p>فعّل الفحص الإضافي فقط إذا كان مطلوباً لنوع البضاعة.</p></div></div></div>
-      <div class="inspection-options">
-        <label :class="{checked:form.needsVeterinary}"><input v-model="form.needsVeterinary" type="checkbox"><span><b>فحص البيطرة</b><small>للبضائع الخاضعة للفحص البيطري</small></span></label>
-        <label :class="{checked:form.needsAgriculture}"><input v-model="form.needsAgriculture" type="checkbox"><span><b>فحص الزراعة</b><small>للبضائع الخاضعة للفحص الزراعي</small></span></label>
+      <div class="form-section-head"><div><span>02</span><div><h2>المسودات ({{ drafts.length }})</h2><p>{{ isAdmin ? 'راجع كل مسودة ثم أنشئ معاملتها.' : 'بانتظار مراجعة مدير النظام وإنشائها.' }}</p></div></div></div>
+      <div class="tx-rows">
+        <article v-for="d in drafts" :key="d.id" class="tx-row-card">
+          <div class="tx-row-head"><b>{{ d.attachment?.name || 'مسودة' }}</b><button v-if="d.attachment" class="btn ghost mini" @click="openFile(d.attachment.id)">عرض المستند</button></div>
+          <div class="form-grid create-grid">
+            <div class="field"><label>الشركة</label><select v-model="d.companyId" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{ c.name }}</option></select>
+              <small v-if="!d.companyId && d.scannedCompanyName" class="scan-hint-inline">المقروء: {{ d.scannedCompanyName }} <button v-if="isAdmin && canSee('companies')" type="button" class="btn mini" @click="addDraftCompany(d)">إضافة كشركة</button></small></div>
+            <div class="field"><label>النوع</label><select v-model="d.direction" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="import">استيراد</option><option value="export">تصدير</option></select></div>
+            <div class="field"><label>اسم السائق</label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
+            <div class="field"><label>رقم السيارة</label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
+          </div>
+          <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
+        </article>
+        <div v-if="!drafts.length" class="empty-state compact"><b>لا توجد مسودات</b><span>المسودات تظهر هنا بعد رفع الملفات.</span></div>
       </div>
-      <div class="field notes-field"><label>ملاحظات <span>اختياري</span></label><textarea v-model="form.notes" class="input" rows="3" placeholder="أي ملاحظة تساعد الأقسام التالية"></textarea></div>
-
-      <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn primary large" type="submit">إنشاء المعاملة</button></div>
     </main>
 
     <aside class="create-aside">
-      <section class="card create-summary-card">
-        <div class="summary-status"><span :class="{ready:completeFields===4}"></span><div><b>{{completeFields===4?'جاهزة للإنشاء':'بيانات غير مكتملة'}}</b><small>{{completeFields}} من 4 حقول أساسية</small></div></div>
-        <div class="summary-list"><div><span>الشركة</span><b>{{selectedCompany?.name || 'لم تُحدد'}}</b></div><div><span>رمز الشركة</span><b>{{selectedCompany?.code || '—'}}</b></div><div><span>السائق</span><b>{{form.driverName || '—'}}</b></div><div><span>السيارة</span><b>{{form.vehicleNumber || '—'}}</b></div><div><span>البضاعة</span><b>{{form.goods || '—'}}</b></div></div>
+      <section class="card create-mode-card">
+        <b>طريقة الإنشاء</b>
+        <button type="button" class="mode-option" :class="{on: mode==='single'}" @click="mode='single'"><b>معاملة واحدة</b><small>أو عدة معاملات لنفس الشركة مع مستند لكل واحدة</small></button>
+        <button type="button" class="mode-option" :class="{on: mode==='batch'}" @click="mode='batch'"><b>أكثر من معاملة بالسكنر</b><small>ارفع عدة ملفات؛ تُقرأ وتُحفظ مسودات للمراجعة</small></button>
       </section>
-      <section class="create-tip"><b>بعد الإنشاء</b><p>تظهر المعاملة مباشرة في ساحة العمل وتبدأ من أول مرحلة ضمن المسار التشغيلي المحدد.</p></section>
+      <section v-if="mode==='single'" class="card create-summary-card">
+        <div class="summary-status"><span :class="{ready}"></span><div><b>{{ ready ? 'جاهزة للإنشاء' : 'بيانات غير مكتملة' }}</b><small>الشركة، النوع، السائق، السيارة، المستند</small></div></div>
+        <div class="summary-list"><div><span>الشركة</span><b>{{ selectedCompany?.name || 'لم تُحدد' }}</b></div><div><span>النوع</span><b>{{ form.direction === 'export' ? 'تصدير' : form.direction === 'import' ? 'استيراد' : '—' }}</b></div><div><span>عدد المعاملات</span><b>{{ rows.length }}</b></div><div><span>المستندات</span><b>{{ rows.filter(r=>r.files.length).length }} من {{ rows.length }}</b></div></div>
+      </section>
+      <section class="create-tip"><b>بعد الإنشاء</b><p>تصل المعاملة لموظف الأسكودة أولاً، ثم يختار المخلّص أي مرحلة أنجزها.</p></section>
     </aside>
-  </form>
+  </div>
+  <div v-if="toast" class="toast">{{ toast }}</div>
 </section>
 </template>

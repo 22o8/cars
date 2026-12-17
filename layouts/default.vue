@@ -4,7 +4,10 @@ const route = useRoute()
 const { currentUser, roleTitle, canOpen } = useAuth()
 const { tenant, logout } = useSession()
 // إعادة تحميل كاملة بعد الخروج تمسح بيانات الشركة من الذاكرة.
-async function signOut(){ await logout(); window.location.assign('/login') }
+const push = usePush()
+onMounted(() => { void push.check() })
+async function signOut(){ await push.disableOnLogout(); await logout(); window.location.assign('/login') }
+async function enablePush(){ const ok = await push.enable(); if(!ok && push.state.value==='denied') alert('الإشعارات مرفوضة في إعدادات المتصفح لهذا الموقع. فعّلها من إعدادات المتصفح.') }
 
 const theme = useState<'light'|'dark'>('ui-theme', () => 'light')
 const mobileMenuOpen = ref(false)
@@ -27,7 +30,7 @@ const adminNav = [
   { to: '/', path: '/', label: 'الرئيسية', icon: '⌂' },
   { to: '/transactions', path: '/transactions', label: 'ساحة العمل', icon: '▤' },
   { to: '/unified-procedure', path: '/unified-procedure', label: 'رقم الإجراء الموحد', icon: '#' },
-  { to: '/asycuda', path: '/asycuda', label: 'السكودة', icon: 'A' },
+  { to: '/asycuda', path: '/asycuda', label: 'الأسكودة', icon: 'A' },
   { to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' },
   { to: '/settings/companies', path: '/settings/companies', label: 'الشركات', icon: '◫' },
   { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' }
@@ -88,6 +91,8 @@ onBeforeUnmount(() => {
       <div class="userbox userbox-v2">
         <div class="user-meta"><div class="user-avatar">{{currentUser.name?.slice(0,1) || 'م'}}</div><div><b>{{currentUser.name}}</b><small>{{ roleTitle }}</small></div></div>
         <small v-if="tenant">{{ tenant.name }} · {{ tenant.code }}</small>
+        <button v-if="push.state.value==='off'" class="btn mini push-btn" type="button" :disabled="push.busy.value" @click="enablePush">🔔 تفعيل الإشعارات</button>
+        <small v-else-if="push.state.value==='on'" class="push-on">🔔 الإشعارات مفعلة</small>
         <button class="btn ghost mini logout-btn" type="button" @click="signOut">تسجيل الخروج</button>
       </div>
     </aside>
@@ -150,6 +155,11 @@ onBeforeUnmount(() => {
             <span class="drawer-tool-icon">{{ theme==='light' ? '◐' : '☀' }}</span>
             <span><b>{{ theme==='light' ? 'الوضع الداكن' : 'الوضع الفاتح' }}</b><small>المظهر الحالي: {{ theme==='light' ? 'فاتح' : 'داكن' }}</small></span>
           </button>
+          <button v-if="push.state.value==='off'" type="button" :disabled="push.busy.value" @click="enablePush">
+            <span class="drawer-tool-icon">🔔</span>
+            <span><b>تفعيل الإشعارات</b><small>لتصلك المعاملات الجديدة على الهاتف</small></span>
+          </button>
+          <div v-else-if="push.state.value==='ios-install'" class="push-hint">لتصلك الإشعارات على iPhone: اضغط زر المشاركة ثم "إضافة إلى الشاشة الرئيسية"، وافتح طريبيل من أيقونته.</div>
           <button type="button" @click="signOut">
             <span class="drawer-tool-icon">⇥</span>
             <span><b>تسجيل الخروج</b><small v-if="tenant">{{ tenant.name }}</small></span>

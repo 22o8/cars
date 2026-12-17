@@ -44,7 +44,7 @@ const agentState = ref<'checking'|'ONLINE'|'OFFLINE'|'AUTH_ERROR'|'SERVER_ERROR'
 const successMessage = ref('')
 let timer:any = null
 
-const localQueue = computed(() => transactions.value.filter(t => currentStage(t)?.key === 'unified'))
+const localQueue = computed(() => transactions.value.filter(t => !t.deliveredAt && t.stages.some(s => s.key === 'unified' && s.status !== 'done')))
 
 function headers(){ return {} as Record<string,string> }
 function savePrefs(){
@@ -213,7 +213,7 @@ function syncLocalTransactions(){
     if(!tx) continue
     if(job.unifiedProcedureNo && !tx.unifiedProcedureNo) tx.unifiedProcedureNo = job.unifiedProcedureNo
     const stage = tx.stages.find(s=>s.key==='unified')
-    if(stage?.status === 'active') {
+    if(stage && stage.status !== 'done') {
       update(tx, job.unifiedProcedureNo ? 'استلام رقم الإجراء الموحد من جهاز الأسيكودا البعيد' : 'إكمال إنشاء وإنجاز رقم الإجراء الموحد على جهاز الأسيكودا')
       setStage(tx,'unified','done')
     }

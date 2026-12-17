@@ -2,7 +2,7 @@ import type { FetchOptions } from 'ofetch'
 // Keep cloud queue inference bounded instead of expanding every Nitro route type.
 const syncFetch = $fetch as <T = unknown>(request: string, options?: FetchOptions<'json'>) => Promise<T>
 import type { Company, Transaction, Activity, StageStatus, StageEntry } from '~/types'
-import { makeStages, stageRoleMap } from '~/utils/stages'
+import { makeStages, stageRoleMap, stageLabel } from '~/utils/stages'
 
 const STORAGE_KEY = 'tarabil.customs.v5.cloud'
 const OLD_STORAGE_KEYS = ['tarabil.customs.v4', 'tarabil.customs.v2', 'tarabil.customs.v1']
@@ -31,13 +31,14 @@ export function useTransactions() {
   const writeCount = useState<number>('cloudWriteCountV1', () => 0)
   const { currentUser } = useAuth()
 
-  function normalizeStages(old: any[], vet = false, agri = false): StageEntry[] {
-    const fresh = makeStages(vet, agri)
+  function normalizeStages(old: any[], direction: 'import' | 'export', vet = false, agri = false): StageEntry[] {
+    const fresh = makeStages(direction, vet, agri)
     if (!Array.isArray(old) || !old.length) return fresh
     const byKey = new Map(old.map((s: any) => [s.key, s]))
     return fresh.map((s, index) => {
       const prev: any = byKey.get(s.key)
-      if (prev) return { ...s, status: prev.status, completedAt: prev.completedAt, completedBy: prev.completedBy, note: prev.note }
+      // 'active' من النظام القديم تعني غير منجزة؛ لا يوجد ترتيب إجباري الآن.
+      if (prev) return { ...s, status: prev.status === 'active' ? 'pending' : prev.status, completedAt: prev.completedAt, completedBy: prev.completedBy, note: prev.note }
       const laterKeys = fresh.slice(index + 1).map(x => x.key)
       const passed = old.some((x: any) => laterKeys.includes(x.key) && ['active','done','blocked'].includes(x.status))
       return passed ? { ...s, status: 'done', completedAt: rawDateFromOld(old), completedBy: 'ترحيل النظام' } : s
@@ -55,7 +56,7 @@ export function useTransactions() {
       driverName: raw.driverName || '', vehicleNumber: raw.vehicleNumber || '', goods: raw.goods || '',
       unifiedProcedureNo: raw.unifiedProcedureNo || '', declarationNo: raw.declarationNo || '', notes: raw.notes || '',
       needsVeterinary: !!raw.needsVeterinary, needsAgriculture: !!raw.needsAgriculture,
-      stages: normalizeStages(raw.stages, !!raw.needsVeterinary, !!raw.needsAgriculture),
+      stages: normalizeStages(raw.stages, raw.direction === 'export' ? 'export' : 'import', !!raw.needsVeterinary, !!raw.needsAgriculture),
       attachments: Array.isArray(raw.attachments) ? raw.attachments.map((a:any) => ({ ...a, stageKey: a.stageKey || (a.category === 'scan' ? 'archive' : undefined), category: a.category === 'scan' ? 'archive-scan' : a.category })) : [],
       activities: Array.isArray(raw.activities) ? raw.activities : [],
       finance: {
@@ -211,7 +212,8 @@ export function useTransactions() {
       driverName: input.driverName || '', vehicleNumber: input.vehicleNumber || '', goods: input.goods || '',
       unifiedProcedureNo: input.unifiedProcedureNo || '', declarationNo: '', notes: input.notes || '',
       needsVeterinary: !!input.needsVeterinary, needsAgriculture: !!input.needsAgriculture,
-      stages: makeStages(!!input.needsVeterinary, !!input.needsAgriculture), attachments: [], activities: [],
+      stages: makeStages(input.direction === 'export' ? 'export' : 'import', !!input.needsVeterinary, !!input.needsAgriculture),
+      attachments: Array.isArray(input.attachments) ? input.attachments : [], activities: [],
       finance: { invoiceValue: 0, tax: 0, customsFees: 0 }
     }
     addActivity(tx, 'إنشاء المعاملة')
@@ -219,16 +221,38 @@ export function useTransactions() {
     return tx
   }
 
+  /** إنشاء عدة معاملات دفعة واحدة؛ لكل واحدة رقم تسلسلي مستقل. */
+  function createMany(inputs: Partial<Transaction>[]) { return inputs.map(input => create(input)) }
+
   function update(tx: Transaction, action = 'تحديث بيانات المعاملة') {
     addActivity(tx, action); saveLocal(); void pushTransaction(tx)
   }
 
+  /** v2: الإنجاز اختياري وبلا شروط. الشرط الوحيد: المعاملة غير متوقفة بسبب مشكلة في مرحلة أخرى. */
   function canComplete(tx: Transaction, key: string) {
-    if (key === 'unified' && !tx.unifiedProcedureNo.trim()) return 'أدخل رقم الإجراء الموحد أولاً'
-    if (key === 'asycuda' && !tx.declarationNo.trim()) return 'أدخل رقم البيان أولاً'
-    if (key === 'archive' && !tx.attachments.some(a => a.category === 'archive-scan')) return 'ارفع سكنر الأرشفة أولاً'
+    const blocked = tx.stages.find(s => s.status === 'blocked' && s.key !== key)
+    if (blocked) return `المعاملة متوقفة بسبب مشكلة في مرحلة ${blocked.label}`
     return ''
   }
+
+  function blockedStage(tx: Transaction) { return tx.stages.find(s => s.status === 'blocked') }
+
+  /** "هناك مشكلة": توقف المعاملة مؤقتاً حتى تُحل. */
+  function reportProblem(tx: Transaction, key: string, note: string) {
+    const stage = tx.stages.find(s => s.key === key); if (!stage) return
+    stage.status = 'blocked'; stage.note = note
+    addActivity(tx, `مشكلة في مرحلة: ${stage.label}`, note)
+    tx.updatedAt = now(); saveLocal(); void pushTransaction(tx)
+  }
+
+  function resolveProblem(tx: Transaction, key: string, note = '') {
+    const stage = tx.stages.find(s => s.key === key); if (!stage || stage.status !== 'blocked') return
+    stage.status = 'pending'; stage.note = note
+    addActivity(tx, `حل المشكلة في مرحلة: ${stage.label}`, note)
+    tx.updatedAt = now(); saveLocal(); void pushTransaction(tx)
+  }
+
+  function isFinished(tx: Transaction) { return !!tx.deliveredAt || tx.stages.every(s => s.status === 'done') }
 
   function setStage(tx: Transaction, key: string, status: StageStatus, note = '') {
     const stage = tx.stages.find(s => s.key === key)
@@ -236,17 +260,16 @@ export function useTransactions() {
     stage.status = status; stage.note = note
     if (status === 'done') {
       stage.completedAt = now(); stage.completedBy = currentUser.value.name
-      const idx = tx.stages.findIndex(s => s.key === key); const next = tx.stages[idx + 1]
-      if (next && next.status === 'pending') next.status = 'active'
       if (key === 'archive') tx.archivedAt = stage.completedAt
-      if (key === 'delivery') tx.deliveredAt = stage.completedAt
+      if (key === 'delivery' || key === 'x_driver_delivery') tx.deliveredAt = stage.completedAt
       addActivity(tx, `إكمال مرحلة: ${stage.label}`, note)
     } else if (status === 'blocked') addActivity(tx, `إيقاف مرحلة: ${stage.label}`, note)
     else addActivity(tx, `تغيير حالة: ${stage.label}`, note)
     tx.updatedAt = now(); saveLocal(); void pushTransaction(tx)
   }
 
-  function currentStage(tx: Transaction) { return tx.stages.find(s => s.status === 'active') || tx.stages.find(s => s.status === 'blocked') || tx.stages.find(s => s.status === 'pending') || tx.stages[tx.stages.length - 1] }
+  /** المرحلة المعروضة: المتوقفة أولاً ثم أول مرحلة غير منجزة. */
+  function currentStage(tx: Transaction) { return tx.stages.find(s => s.status === 'blocked') || tx.stages.find(s => s.status !== 'done') || tx.stages[tx.stages.length - 1] }
   function totalFees(tx: Transaction) { return Number(tx.finance.tax || 0) + Number(tx.finance.customsFees || 0) }
   function archiveGrandTotal(tx: Transaction) { return Number(tx.finance.invoiceValue || 0) + Number(tx.finance.tax || 0) + Number(tx.finance.customsFees || 0) }
 
@@ -254,7 +277,8 @@ export function useTransactions() {
     const completed: Transaction[] = [], failed: { tx: Transaction; reason: string }[] = []
     for (const tx of list) {
       const stage = tx.stages.find(s => s.key === key)
-      if (!stage || stage.status !== 'active') { failed.push({ tx, reason: 'المعاملة ليست في هذه المرحلة' }); continue }
+      if (!stage) { failed.push({ tx, reason: 'هذه المرحلة غير موجودة في هذه المعاملة' }); continue }
+      if (stage.status === 'done') { completed.push(tx); continue }
       const err = canComplete(tx, key); if (err) { failed.push({ tx, reason: err }); continue }
       setStage(tx, key, 'done'); completed.push(tx)
     }
@@ -284,7 +308,7 @@ export function useTransactions() {
   loadLocal(); startCloudSync()
   return {
     transactions, companies, create, update, persist, setStage, currentStage, totalFees, archiveGrandTotal,
-    completeMany, canComplete, stageRoleMap, addCompany, updateCompany, removeCompany, resetDemo,
+    completeMany, canComplete, stageRoleMap, reportProblem, resolveProblem, blockedStage, isFinished, createMany, addCompany, updateCompany, removeCompany, resetDemo,
     syncStatus, lastSyncAt, refreshCloud: () => pullCloud(true)
   }
 }

@@ -74,6 +74,11 @@ export async function upsertTransaction(event: H3Event, tenantId: string, tx: an
   return true
 }
 
+export async function getTransaction(event: H3Event, tenantId: string, id: string) {
+  const raw = await redisCommand(event, ['HGET', tenantKeys(tenantId).transactions, id])
+  try { return raw ? JSON.parse(String(raw)) : null } catch { return null }
+}
+
 export async function resetTransactions(event: H3Event, tenantId: string) {
   await redisCommand(event, ['DEL', tenantKeys(tenantId).transactions])
   return bumpRevision(event, tenantId)

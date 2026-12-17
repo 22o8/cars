@@ -1,30 +1,35 @@
 <script setup lang="ts">
-import { stageLabel } from '~/utils/stages'
+import { stageLabel, directionLabel } from '~/utils/stages'
 const route=useRoute()
-const { transactions, update, setStage, currentStage, canComplete, stageRoleMap, archiveGrandTotal, persist }=useTransactions()
+const { transactions, update, setStage, currentStage, canComplete, archiveGrandTotal, persist, reportProblem, resolveProblem }=useTransactions()
 const { currentUser, can }=useAuth(); const { saveFile, openFile, downloadFile, mergeToPdf }=useFileStore()
 const tx=computed(()=>transactions.value.find(t=>t.id===route.params.id)); const note=ref(''); const toast=ref(''); const merging=ref(false)
-const current=computed(()=>tx.value?currentStage(tx.value):null)
+// v2: المخلّص يختار أي مرحلة؛ الافتراضي المتوقفة ثم أول مرحلة غير منجزة.
+const selKey=ref('')
+const current=computed(()=>tx.value?(tx.value.stages.find(s=>s.key===selKey.value)||currentStage(tx.value)):null)
 const doneStages=computed(()=>tx.value?tx.value.stages.filter(s=>s.status==='done').length:0)
 const progressPct=computed(()=>tx.value?Math.round(doneStages.value/Math.max(tx.value.stages.length,1)*100):0)
-const fileCount=computed(()=>tx.value?tx.value.attachments.filter(a=>['stage-scan','archive-scan'].includes(a.category)).length:0)
+const DOC_CATS=['transaction-doc','stage-scan','archive-scan']
+const fileCount=computed(()=>tx.value?tx.value.attachments.filter(a=>DOC_CATS.includes(a.category)).length:0)
 function notify(s:string){toast.value=s;setTimeout(()=>toast.value='',2200)}
-function allowed(){return current.value ? can(stageRoleMap[current.value.key]||['admin']) : false}
+function allowed(){return !!current.value && can(['admin'])}
 function saveBasics(){if(!tx.value)return;update(tx.value,'تحديث بيانات المعاملة');notify('تم الحفظ')}
-async function complete(){if(!tx.value||!current.value)return;const err=canComplete(tx.value,current.value.key);if(err)return alert(err);if(!allowed())return alert('لا تملك صلاحية إكمال هذه المرحلة');if(current.value.key==='archive')await rebuildMerged(false);setStage(tx.value,current.value.key,'done',note.value);note.value='';notify('تم إكمال المرحلة')}
-function block(){if(!tx.value||!current.value)return;if(!allowed())return alert('لا تملك الصلاحية');if(!note.value.trim())return alert('اكتب سبب الإيقاف');setStage(tx.value,current.value.key,'blocked',note.value);notify('تم إيقاف المرحلة')}
+async function complete(){if(!tx.value||!current.value)return;const err=canComplete(tx.value,current.value.key);if(err)return alert(err);if(current.value.key==='archive'&&tx.value.attachments.some(a=>DOC_CATS.includes(a.category)))await rebuildMerged(false);setStage(tx.value,current.value.key,'done',note.value);note.value='';notify('تم إنجاز المرحلة');selKey.value=''}
+function block(){if(!tx.value||!current.value)return;if(!note.value.trim())return alert('اكتب ملاحظة عن المشكلة');reportProblem(tx.value,current.value.key,note.value);note.value='';notify('المعاملة متوقفة لحين حل المشكلة')}
+function resolve(){if(!tx.value||!current.value)return;resolveProblem(tx.value,current.value.key,note.value);note.value='';notify('تم حل المشكلة')}
+function undo(){if(!tx.value||!current.value)return;if(!confirm(`إلغاء إنجاز ${current.value.label}؟`))return;setStage(tx.value,current.value.key,'pending',note.value);note.value=''}
 async function uploadScan(e:Event){if(!tx.value)return;const input=e.target as HTMLInputElement;const files=Array.from(input.files||[]);if(!files.length)return;tx.value.attachments=tx.value.attachments.filter(a=>a.category!=='merged');for(const f of files){const id='file_'+crypto.randomUUID();await saveFile(id,f);tx.value.attachments.push({id,name:f.name,mime:f.type,size:f.size,category:'archive-scan',stageKey:'archive',createdAt:new Date().toISOString(),uploadedBy:currentUser.value.name})}update(tx.value,`رفع سكنر الأرشفة (${files.length} ملف)`);input.value='';notify('تم رفع السكنر')}
 function fmt(n:number){return new Intl.NumberFormat('ar-IQ').format(Number(n||0))}
 const scanGroups=computed(()=>{
   if(!tx.value)return []
-  const files=tx.value.attachments.filter(a=>['stage-scan','archive-scan'].includes(a.category))
+  const files=tx.value.attachments.filter(a=>DOC_CATS.includes(a.category))
   return tx.value.stages.map(s=>({key:s.key,label:s.label,files:files.filter(a=>(a.stageKey||'archive')===s.key)})).filter(g=>g.files.length)
 })
 const mergedFile=computed(()=>tx.value?.attachments.find(a=>a.category==='merged'))
 function orderedIds(){
   if(!tx.value)return []
   const order=tx.value.stages.map(s=>s.key)
-  return tx.value.attachments.filter(a=>['stage-scan','archive-scan'].includes(a.category)).slice().sort((a,b)=>{
+  return tx.value.attachments.filter(a=>DOC_CATS.includes(a.category)).slice().sort((a,b)=>{
     const ai=order.indexOf(a.stageKey||'archive'),bi=order.indexOf(b.stageKey||'archive')
     if(ai!==bi)return ai-bi
     return a.createdAt.localeCompare(b.createdAt)
@@ -48,12 +53,12 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
 <template>
 <section v-if="tx" class="tx-detail-page">
   <header class="tx-detail-header">
-    <div class="tx-title-block"><NuxtLink to="/transactions" class="back-link">← ساحة العمل</NuxtLink><div class="eyebrow">ملف المعاملة</div><h1>{{tx.serial}}</h1><p>{{tx.companyName}} · {{tx.vehicleNumber}}</p></div>
+    <div class="tx-title-block"><NuxtLink to="/transactions" class="back-link">← ساحة العمل</NuxtLink><div class="eyebrow">ملف المعاملة</div><h1>{{tx.serial}}</h1><p>{{tx.companyName}} · {{tx.vehicleNumber}} · <span class="dir-badge" :class="tx.direction">{{directionLabel(tx.direction)}}</span></p></div>
     <div class="tx-header-actions"><button class="btn ghost" @click="saveBasics">حفظ التعديلات</button><span class="updated-caption">آخر تحديث {{new Date(tx.updatedAt).toLocaleString('ar-IQ')}}</span></div>
   </header>
 
   <section class="tx-overview-strip">
-    <div><span>المرحلة الحالية</span><strong>{{current?.label || 'مكتملة'}}</strong><StatusBadge v-if="current" :status="current.status"/></div>
+    <div><span>المرحلة المختارة</span><strong>{{current?.label || 'مكتملة'}}</strong><StatusBadge v-if="current" :status="current.status"/></div>
     <div><span>التقدم</span><strong>{{progressPct}}%</strong><small>{{doneStages}} من {{tx.stages.length}} مراحل</small></div>
     <div><span>رقم الإجراء</span><strong>{{tx.unifiedProcedureNo||'—'}}</strong><small>الإجراء الموحد</small></div>
     <div><span>رقم البيان</span><strong>{{tx.declarationNo||'—'}}</strong><small>ASYCUDA</small></div>
@@ -61,22 +66,22 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
   </section>
 
   <section class="card tx-progress-card">
-    <div class="tx-progress-head"><div><h2>رحلة المعاملة</h2><p>المراحل مرتبة حسب مسار العمل الفعلي.</p></div><b>{{progressPct}}%</b></div>
+    <div class="tx-progress-head"><div><h2>رحلة المعاملة</h2><p>اضغط على أي مرحلة لإنجازها أو للإبلاغ عن مشكلة فيها. لا يوجد ترتيب إجباري.</p></div><b>{{progressPct}}%</b></div>
     <div class="progressbar tx-progressbar"><span :style="{width:progressPct+'%'}"></span></div>
-    <StageTimeline :tx="tx"/>
+    <div class="stage-pick"><button v-for="(s,i) in tx.stages" :key="s.key" type="button" :class="[s.status,{sel:current?.key===s.key}]" @click="selKey=s.key;note=''"><span class="dot">{{s.status==='done'?'✓':s.status==='blocked'?'!':i+1}}</span><span>{{s.label}}</span></button></div>
   </section>
 
   <div class="tx-detail-grid">
     <main class="card stage-console">
-      <div class="stage-console-head"><div><small>العمل المطلوب الآن</small><h2>{{current?.label || 'المعاملة مكتملة'}}</h2></div><StatusBadge v-if="current" :status="current.status"/></div>
+      <div class="stage-console-head"><div><small>المرحلة</small><h2>{{current?.label || 'المعاملة مكتملة'}}</h2></div><StatusBadge v-if="current" :status="current.status"/></div>
 
       <template v-if="current?.key==='unified'">
-        <div class="task-callout"><b>رقم الإجراء الموحد</b><p>أدخل الرقم بعد إنشائه في نظام الإجراء الموحد ثم أكمل المرحلة.</p></div>
+        <div class="task-callout"><b>رقم الإجراء الموحد</b><p>الرقم اختياري ويمكن إدخاله لاحقاً.</p></div>
         <div class="field"><label>رقم الإجراء الموحد</label><input v-model="tx.unifiedProcedureNo" class="input big-input ltr-field" placeholder="أدخل الرقم"></div>
       </template>
 
       <template v-else-if="current?.key==='asycuda'">
-        <div class="task-callout"><b>بيان ASYCUDA</b><p>بعد إنهاء السكودة، ثبّت رقم البيان هنا قبل نقل المعاملة للمرحلة التالية.</p></div>
+        <div class="task-callout"><b>بيان ASYCUDA</b><p>رقم البيان اختياري. بعد إنجاز الأسكودة يصل إشعار لكل المخلّصين.</p></div>
         <div class="field"><label>رقم البيان</label><input v-model="tx.declarationNo" class="input big-input ltr-field" placeholder="رقم البيان"></div>
       </template>
 
@@ -97,8 +102,14 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
         <div class="task-callout"><b>{{current?.label}}</b><p>أكمل عمل القسم وارفع الأوراق المطلوبة إن وجدت، ثم سلّم المعاملة للمرحلة التالية.</p></div>
       </template>
 
-      <div v-if="current && current.status!=='done'" class="field stage-note"><label>ملاحظة المرحلة <span>اختياري</span></label><textarea v-model="note" class="input" rows="3" placeholder="سبب إيقاف أو ملاحظة للقسم التالي"></textarea></div>
-      <div v-if="current && current.status!=='done'" class="stage-actions stage-actions-v3"><button class="btn danger" :disabled="!allowed()" @click="block">إيقاف المرحلة</button><button class="btn primary large" :disabled="!allowed()" @click="complete">إكمال {{current.label}}</button></div>
+      <div v-if="current?.status==='blocked'" class="notice danger notice-v2">⚠ المعاملة متوقفة بسبب مشكلة: {{current.note || 'بدون ملاحظة'}}</div>
+      <div v-if="current?.status==='done'" class="task-callout success"><b>أُنجزت</b><p>{{current.completedBy}} · {{current.completedAt ? new Date(current.completedAt).toLocaleString('ar-IQ') : ''}}<template v-if="current.note"> · {{current.note}}</template></p></div>
+      <div v-if="current" class="field stage-note"><label>ملاحظة <span>{{current.status==='pending' ? 'اختيارية للإنجاز، مطلوبة عند وجود مشكلة' : 'اختيارية'}}</span></label><textarea v-model="note" class="input" rows="3" placeholder="مثلاً: تم طلب الكتاب، أو سبب المشكلة"></textarea></div>
+      <div v-if="current" class="stage-actions stage-actions-v3">
+        <template v-if="current.status==='blocked'"><button class="btn" @click="resolve">تم حل المشكلة</button><button class="btn primary large" @click="complete">✓ تم إنجاز {{current.label}}</button></template>
+        <template v-else-if="current.status==='done'"><button class="btn ghost" @click="undo">إلغاء الإنجاز</button></template>
+        <template v-else><button class="btn danger" @click="block">هناك مشكلة</button><button class="btn primary large" @click="complete">✓ تم إنجاز {{current.label}}</button></template>
+      </div>
     </main>
 
     <aside class="tx-side-stack">

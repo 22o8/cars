@@ -5,7 +5,8 @@ import { stageLabel } from '~/utils/stages'
 const {transactions,archiveGrandTotal,currentStage,update,setStage,canComplete,stageRoleMap,persist}=useTransactions()
 const {currentUser,can}=useAuth(); const {saveFile,openFile,downloadFile,mergeToPdf}=useFileStore()
 const q=ref(''),from=ref(''),to=ref(''),toast=ref(''),busy=ref<string>('')
-const pending=computed(()=>transactions.value.filter(t=>currentStage(t)?.key==='archive'))
+// v2: بلا ترتيب إجباري: كل معاملة استيراد لم تُنجز فيها الأرشفة.
+const pending=computed(()=>transactions.value.filter(t=>!t.deliveredAt && t.stages.some(s=>s.key==='archive' && s.status!=='done')))
 const allArchived=computed(()=>transactions.value.filter(t=>t.stages.find(s=>s.key==='archive')?.status==='done'))
 const archived=computed(()=>allArchived.value.filter(t=>{
   const d=(t.archivedAt||t.updatedAt||t.createdAt).slice(0,10)
@@ -52,8 +53,7 @@ async function buildMerged(tx:Transaction){
   return id
 }
 async function archiveNow(tx:Transaction){
-  if(!can(stageRoleMap.archive))return alert('لا تملك صلاحية الأرشفة')
-  const err=canComplete(tx,'archive');if(err)return alert(err)
+    const err=canComplete(tx,'archive');if(err)return alert(err)
   busy.value=tx.id
   try{
     await buildMerged(tx)
