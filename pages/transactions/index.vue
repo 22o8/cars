@@ -2,6 +2,7 @@
 // ساحة العمل v2: أسماء الشركات فقط ← معاملات الشركة قيد التخليص ← سهم المراحل ← إنجاز الكل أو المحدد.
 import type { Transaction } from '~/types'
 import { workStagesFor, directionLabel } from '~/utils/stages'
+import { normalizeArabic } from '~/utils/companyMatch'
 
 const route = useRoute(); const router = useRouter()
 const { transactions, companies, completeMany, isFinished, blockedStage } = useTransactions()
@@ -9,25 +10,29 @@ const q = ref(''); const toast = ref('')
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 3200) }
 
 const open = computed(() => transactions.value.filter(t => !isFinished(t)))
-const companyId = computed(() => String(route.query.company || ''))
-function selectCompany(id: string) { stagePicker.value = false; picking.value = null; router.replace({ query: id ? { company: id } : {} }) }
+const companyKey = computed(() => String(route.query.company || ''))
+function selectCompany(key: string) { stagePicker.value = false; picking.value = null; router.push({ query: key ? { company: key } : {} }) }
 
+// التجميع حسب اسم الشركة بعد توحيد الكتابة، حتى لا تظهر الشركة مرتين إذا سُجلت مكررة.
 const groups = computed(() => {
-  const map = new Map<string, { id: string; name: string; code: string; list: Transaction[] }>()
+  const map = new Map<string, { key: string; ids: Set<string>; name: string; code: string; list: Transaction[] }>()
   for (const t of open.value) {
-    const id = t.companyId || 'none'
-    if (!map.has(id)) {
-      const c = companies.value.find(c => c.id === t.companyId)
-      map.set(id, { id, name: c?.name || t.companyName || 'بدون شركة', code: c?.code || t.companyCode || '', list: [] })
-    }
-    map.get(id)!.list.push(t)
+    const c = companies.value.find(c => c.id === t.companyId)
+    const name = c?.name || t.companyName || 'بدون شركة'
+    const key = normalizeArabic(name) || 'none'
+    if (!map.has(key)) map.set(key, { key, ids: new Set(), name, code: '', list: [] })
+    const g = map.get(key)!
+    if (t.companyId) g.ids.add(t.companyId)
+    if (!g.code) g.code = c?.code || t.companyCode || ''
+    g.list.push(t)
   }
-  const term = q.value.trim().toLowerCase()
+  const term = normalizeArabic(q.value)
   return [...map.values()]
-    .filter(g => !term || g.name.toLowerCase().includes(term) || g.list.some(t => [t.serial, t.driverName, t.vehicleNumber].join(' ').toLowerCase().includes(term)))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+    .filter(g => !term || normalizeArabic(g.name).includes(term) || g.list.some(t => normalizeArabic([t.serial, t.driverName, t.vehicleNumber].join(' ')).includes(term)))
+    .sort((a, b) => b.list.length - a.list.length || a.name.localeCompare(b.name, 'ar'))
 })
-const group = computed(() => groups.value.find(g => g.id === companyId.value) || null)
+// يقبل مفتاح الاسم أو معرّف الشركة (روابط الإشعارات تحمل معرّف الشركة).
+const group = computed(() => groups.value.find(g => g.key === companyKey.value || g.ids.has(companyKey.value)) || null)
 const list = computed(() => (group.value?.list || []).slice().sort((a, b) => a.serial.localeCompare(b.serial)))
 
 // ---- سهم المراحل ----
@@ -60,26 +65,27 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
 <template>
 <section class="ops-page">
   <header class="ops-header">
-    <div><div class="eyebrow">ساحة العمل</div><h1>{{ group ? group.name : 'المعاملات قيد التخليص' }}</h1><p>{{ group ? 'اختر المرحلة التي أنجزتها من السهم، ثم أنجزها لكل المعاملات أو للمحدد فقط.' : 'اضغط على اسم الشركة لعرض معاملاتها.' }}</p></div>
+    <div><div class="eyebrow">ساحة العمل</div><h1>{{ group ? group.name : 'الشركات' }}</h1><p>{{ group ? 'اختر المرحلة التي أنجزتها من السهم، ثم أنجزها لكل المعاملات أو للمحدد فقط.' : 'شركات العملاء التي لديها معاملات جارية. اضغط على الشركة لعرض معاملاتها.' }}</p></div>
     <div class="ops-header-actions">
       <button v-if="group" class="btn ghost" @click="selectCompany('')">→ كل الشركات</button>
-      <div v-else class="search-field"><span>⌕</span><input v-model="q" placeholder="بحث باسم الشركة أو السائق أو السيارة"></div>
+      <div v-else class="search-field"><span>⌕</span><input v-model="q" placeholder="بحث بالشركة أو السائق أو السيارة"></div>
       <NuxtLink to="/transactions/new" class="btn primary">+ معاملة جديدة</NuxtLink>
     </div>
   </header>
 
   <template v-if="!group">
-    <section class="ops-summary">
-      <article><span>قيد التخليص</span><strong>{{ open.length }}</strong><small>معاملة</small></article>
-      <article><span>استيراد</span><strong>{{ open.filter(t => (t.direction||'import') === 'import').length }}</strong><small>معاملة</small></article>
-      <article><span>تصدير</span><strong>{{ open.filter(t => t.direction === 'export').length }}</strong><small>معاملة</small></article>
-      <article :class="{attention: blockedCount}"><span>متوقفة بمشكلة</span><strong>{{ blockedCount }}</strong><small>تحتاج حل</small></article>
-    </section>
+    <div class="ops-chips">
+      <span>قيد التخليص <b>{{ open.length }}</b></span>
+      <span>استيراد <b>{{ open.filter(t => (t.direction||'import') === 'import').length }}</b></span>
+      <span>تصدير <b>{{ open.filter(t => t.direction === 'export').length }}</b></span>
+      <span v-if="blockedCount" class="warn">متوقفة بمشكلة <b>{{ blockedCount }}</b></span>
+    </div>
     <section class="company-cards">
-      <button v-for="g in groups" :key="g.id" type="button" class="company-card" @click="selectCompany(g.id)">
-        <div class="company-avatar">{{ g.name.slice(0, 1) }}</div>
-        <div class="company-card-main"><b>{{ g.name }}</b><small v-if="g.code">{{ g.code }}</small></div>
-        <div class="company-card-counts"><strong>{{ g.list.length }}</strong><small><span v-if="count(g,'import')">استيراد {{ count(g,'import') }}</span><span v-if="count(g,'export')">تصدير {{ count(g,'export') }}</span></small><span v-if="g.list.some(t=>blockedStage(t))" class="tenant-off">فيها مشكلة</span></div>
+      <button v-for="g in groups" :key="g.key" type="button" class="company-card" @click="selectCompany(g.key)">
+        <div class="co-avatar">{{ g.name.replace(/^شركة\s*/, '').slice(0, 1) }}</div>
+        <div class="company-card-main"><b>{{ g.name }}</b><small><span v-if="count(g,'import')">استيراد {{ count(g,'import') }}</span><span v-if="count(g,'export')">تصدير {{ count(g,'export') }}</span><span v-if="g.list.some(t=>blockedStage(t))" class="tenant-off">فيها مشكلة</span></small></div>
+        <div class="company-card-count"><strong>{{ g.list.length }}</strong><small>جارية</small></div>
+        <span class="company-card-go">‹</span>
       </button>
       <div v-if="!groups.length" class="card empty-state"><b>لا توجد معاملات قيد التخليص</b><span>المعاملات الجديدة تظهر هنا تحت اسم شركتها.</span></div>
     </section>
@@ -91,7 +97,9 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
         <div><h2>{{ list.length }} معاملة قيد التخليص</h2><p>{{ group.code ? `رمز الشركة ${group.code}` : '' }}</p></div>
         <div class="stage-arrow-wrap">
           <button class="btn primary" @click="stagePicker = !stagePicker">إنجاز مرحلة {{ stagePicker ? '▲' : '▼' }}</button>
+          <div v-if="stagePicker" class="stage-menu-backdrop" @click="stagePicker = false"></div>
           <div v-if="stagePicker" class="stage-menu">
+            <div class="stage-menu-title"><b>أي مرحلة أنجزت؟</b><button type="button" class="sheet-close" @click="stagePicker = false">×</button></div>
             <div v-for="g in stageOptions" :key="g.direction" class="stage-menu-group">
               <small>مراحل {{ directionLabel(g.direction) }}</small>
               <button v-for="s in g.stages" :key="s.key" type="button" :disabled="!s.pending" @click="pickStage(s.key, s.label)"><span>{{ s.label }}</span><b>{{ s.pending }}</b></button>

@@ -2,7 +2,8 @@ import type { FetchOptions } from 'ofetch'
 // Keep cloud queue inference bounded instead of expanding every Nitro route type.
 const syncFetch = $fetch as <T = unknown>(request: string, options?: FetchOptions<'json'>) => Promise<T>
 import type { Company, Transaction, Activity, StageStatus, StageEntry } from '~/types'
-import { makeStages, stageRoleMap, stageLabel } from '~/utils/stages'
+import { makeStages, stageRoleMap } from '~/utils/stages'
+import { normalizeArabic } from '~/utils/companyMatch'
 
 const STORAGE_KEY = 'tarabil.customs.v5.cloud'
 const OLD_STORAGE_KEYS = ['tarabil.customs.v4', 'tarabil.customs.v2', 'tarabil.customs.v1']
@@ -285,7 +286,11 @@ export function useTransactions() {
     saveLocal(); return { completed, failed }
   }
 
+  /** لا تضيف شركة مكررة: نفس الاسم بعد توحيد الكتابة يعيد الشركة الموجودة. */
   function addCompany(name: string, code: string) {
+    const key = normalizeArabic(name)
+    const existing = key ? companies.value.find(c => normalizeArabic(c.name) === key) : undefined
+    if (existing) { if (code && !existing.code) { existing.code = code; updateCompany(existing) } return existing }
     const company: Company = { id: rid('c_'), name, code, updatedAt: now() }
     companies.value.push(company); saveLocal(); void pushCompany(company); return company
   }

@@ -104,7 +104,13 @@ const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
 const batchBusy = ref(false)
 
-async function loadDrafts() { try { drafts.value = ((await $fetch('/api/drafts', { cache: 'no-store' as any })) as any).drafts } catch {} }
+async function loadDrafts() {
+  try {
+    drafts.value = ((await $fetch('/api/drafts', { cache: 'no-store' as any })) as any).drafts
+    // مسودات بلا شركة: اربطها تلقائياً إذا صارت الشركة موجودة (مثلاً أضيفت من مسودة سابقة).
+    for (const d of drafts.value) if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
+  } catch {}
+}
 watch(mode, m => { if (m === 'batch') void loadDrafts() })
 
 async function batchUpload(e: Event) {
@@ -140,6 +146,7 @@ async function batchUpload(e: Event) {
 
 async function saveDraftEdit(d: Draft) { try { await $fetch('/api/drafts', { method: 'POST', body: d }) } catch {} }
 async function createFromDraft(d: Draft) {
+  if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
   if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
   if (!d.driverName.trim() || !d.vehicleNumber.trim()) return alert('أكمل اسم السائق ورقم السيارة')
   if (!d.attachment) return alert('المسودة بلا ملف مرفق')
@@ -156,7 +163,9 @@ async function rejectDraft(d: Draft) {
 }
 function addDraftCompany(d: Draft) {
   if (!d.scannedCompanyName) return
-  const c = addCompany(d.scannedCompanyName, ''); d.companyId = c.id; void saveDraftEdit(d)
+  const c = addCompany(d.scannedCompanyName, '')
+  // كل المسودات التي تحمل نفس الاسم تُربط بنفس الشركة.
+  for (const x of drafts.value) if (!x.companyId && x.scannedCompanyName && matchCompany(x.scannedCompanyName, [c])) { x.companyId = c.id; void saveDraftEdit(x) }
 }
 </script>
 
