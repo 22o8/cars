@@ -1,9 +1,9 @@
-import { requireAgent } from '../../utils/security'
+import { requireAgent } from '../../utils/devices'
 import { redisCommand } from '../../utils/redis'
 import { agentSeenKey } from '../../utils/unified'
 export default defineEventHandler(async (event) => {
   setHeader(event, 'Cache-Control', 'no-store')
-  const deviceId = requireAgent(event)
+  const { deviceId } = await requireAgent(event)
   const body = await readBody(event)
   const state = 'ONLINE'
   const version = String(body?.version || '').slice(0,80)

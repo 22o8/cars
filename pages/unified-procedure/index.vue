@@ -26,7 +26,8 @@ type CloudJob = {
 }
 
 const { transactions, companies, currentStage, update, setStage } = useTransactions()
-const mobilePin = ref('')
+// v2: الدخول بحساب المخلّص (cookie)؛ لم يعد هناك PIN. القيمة ثابتة لإبقاء شروط الصفحة كما هي.
+const mobilePin = ref('session')
 const companyCode = ref('')
 const vehicleCount = ref(1)
 let pendingSubmission: { fingerprint:string; requestId:string } | null = null
@@ -45,14 +46,14 @@ let timer:any = null
 
 const localQueue = computed(() => transactions.value.filter(t => currentStage(t)?.key === 'unified'))
 
-function headers(){ return { 'X-Tarabil-Mobile-Pin': mobilePin.value.trim() } }
+function headers(){ return {} as Record<string,string> }
 function savePrefs(){
   if(!import.meta.client) return
-  sessionStorage.setItem('tarabil.mobile.pin', mobilePin.value)
+  sessionStorage.removeItem('tarabil.mobile.pin')
   localStorage.removeItem('tarabil.mobile.pin')
 }
 function showError(e:any){
-  errorMessage.value = e?.data?.statusMessage || 'تعذر تنفيذ الطلب؛ تحقق من رمز الدخول والاتصال'
+  errorMessage.value = e?.data?.statusMessage || 'تعذر تنفيذ الطلب؛ تحقق من الاتصال'
   setTimeout(()=>errorMessage.value='', 4500)
 }
 function statusLabel(s:CloudJob['status']){
@@ -227,8 +228,7 @@ function chooseCompany(id:string){
 }
 
 onMounted(async()=>{
-  mobilePin.value = sessionStorage.getItem('tarabil.mobile.pin') || ''
-  localStorage.removeItem('tarabil.mobile.pin')
+  savePrefs()
   await refreshAll()
   timer = setInterval(refreshAll, 3500)
 })
@@ -255,8 +255,7 @@ watch(mobilePin, savePrefs)
   <section class="unified-control-grid">
     <article class="card card-v2 access-card">
       <div class="card-kicker"><span class="step-number">01</span><div><small>الوصول الآمن</small><h2>ربط الهاتف بالجهاز</h2></div></div>
-      <div class="field"><label>PIN — رمز دخول الهاتف</label><input v-model="mobilePin" class="input input-lg pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="••••"></div>
-      <div class="secure-note"><span>●</span><p>يُحفظ الرمز داخل جلسة المتصفح فقط ولا يظهر ضمن قائمة الطلبات.</p></div>
+      <div class="secure-note"><span>●</span><p>الطلبات تُرسل بحسابك إلى جهاز ASYCUDA المرتبط بشركة التخليص فقط.</p></div>
     </article>
 
     <article class="card card-v2 test-card-v2">

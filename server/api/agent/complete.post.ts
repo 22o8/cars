@@ -1,15 +1,15 @@
 import { getJson, redisCommand, setJson } from '../../utils/redis'
-import { requireAgent } from '../../utils/security'
-import { finalScreenshotKey, jobKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
+import { requireAgent } from '../../utils/devices'
+import { finalScreenshotKey, jobKey, removeFromRecent, type UnifiedCloudJob, jobTenant } from '../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  const deviceId = requireAgent(event)
+  const { deviceId, tenantId } = await requireAgent(event)
   const body = await readBody(event)
   const id = String(body?.id || '').trim()
   if (!id) throw createError({ statusCode: 400, statusMessage: 'missing job id' })
   const job = await getJson<UnifiedCloudJob>(event, jobKey(id))
   if (!job) return { ok: true, deleted: true }
-  if (job.deviceId !== deviceId) throw createError({ statusCode: 403, statusMessage: 'wrong device' })
+  if (job.deviceId !== deviceId || jobTenant(job) !== tenantId) throw createError({ statusCode: 403, statusMessage: 'wrong device' })
   // Recover only the known false failure after an operator-approved completion.
   // This never enqueues a job or repeats an ASYCUDA action.
   const recovering = body?.recoverCompleted === true
@@ -58,7 +58,7 @@ export default defineEventHandler(async (event) => {
   job.error = cancelled ? '' : (body?.ok ? '' : String(body?.error || 'فشل التنفيذ على جهاز الأسيكودا'))
 
   if (job.deleteAfterCancel) {
-    await redisCommand(event, ['LREM', recentKey, 0, id])
+    await removeFromRecent(event, tenantId, id, redisCommand)
     await redisCommand(event, ['DEL', jobKey(id)])
     return { ok: true, deleted: true }
   }

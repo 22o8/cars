@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { redisCommand, setJson } from '../../utils/redis'
-import { requireMobilePin } from '../../utils/security'
+import { requirePage } from '../../utils/session'
+import { deviceForTenant } from '../../utils/devices'
 import { jobKey, queueKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
-  const cfg = useRuntimeConfig(event)
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
+  const deviceId = await deviceForTenant(event, tenantId)
   const id = randomUUID()
   const job: UnifiedCloudJob = {
     id,
     kind: 'test_navigation',
     status: 'pending',
-    deviceId: String(cfg.agentDeviceId || 'asycuda-office-1'),
+    tenantId, deviceId,
     companyCode: '',
     companyName: 'اختبار الاتصال',
     serial: '',
@@ -20,7 +21,7 @@ export default defineEventHandler(async (event) => {
   }
   await setJson(event, jobKey(id), job)
   await redisCommand(event, ['LPUSH', queueKey(job.deviceId), id])
-  await redisCommand(event, ['LPUSH', recentKey, id])
-  await redisCommand(event, ['LTRIM', recentKey, 0, 49])
+  await redisCommand(event, ['LPUSH', recentKey(tenantId), id])
+  await redisCommand(event, ['LTRIM', recentKey(tenantId), 0, 49])
   return { ok: true, job }
 })

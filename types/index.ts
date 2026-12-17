@@ -1,6 +1,8 @@
 export type StageStatus = 'pending' | 'active' | 'done' | 'blocked'
 export type Role = 'admin' | 'unified' | 'asycuda' | 'inspection' | 'customs' | 'checks' | 'audit' | 'cashier' | 'completion' | 'computer' | 'transport' | 'archive' | 'delivery' | 'viewer'
 
+export type TransactionDirection = 'import' | 'export'
+
 export interface Company { id: string; name: string; code: string; notes?: string; updatedAt?: string }
 export interface User { id: string; name: string; role: Role; active: boolean }
 export interface Attachment {
@@ -30,6 +32,8 @@ export interface Transaction {
   companyId: string
   companyName: string
   companyCode: string
+  /** استيراد أو تصدير. المعاملات القديمة تُعامل كاستيراد. */
+  direction: TransactionDirection
   driverName: string
   vehicleNumber: string
   goods: string

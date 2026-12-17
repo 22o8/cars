@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { getJson, redisCommand, setJson } from '../../../../utils/redis'
-import { requireAgent } from '../../../../utils/security'
-import { jobKey, reviewScreenshotKey, type UnifiedCloudJob, type UnifiedReview } from '../../../../utils/unified'
+import { requireAgent } from '../../../../utils/devices'
+import { jobKey, reviewScreenshotKey, type UnifiedCloudJob, type UnifiedReview, jobTenant } from '../../../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  const deviceId = requireAgent(event)
+  const { deviceId, tenantId } = await requireAgent(event)
   const id = getRouterParam(event, 'id') || ''
   const job = await getJson<UnifiedCloudJob>(event, jobKey(id))
   if (!job) throw createError({ statusCode: 404, statusMessage: 'job not found' })
-  if (job.deviceId !== deviceId) throw createError({ statusCode: 403, statusMessage: 'wrong device' })
+  if (job.deviceId !== deviceId || jobTenant(job) !== tenantId) throw createError({ statusCode: 403, statusMessage: 'wrong device' })
   if (!['processing', 'needs_review'].includes(job.status)) {
     throw createError({ statusCode: 409, statusMessage: 'job is not active' })
   }

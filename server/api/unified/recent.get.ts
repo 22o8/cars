@@ -1,13 +1,13 @@
 import { getJson, redisCommand } from '../../utils/redis'
-import { requireMobilePin } from '../../utils/security'
-import { jobKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
+import { requirePage } from '../../utils/session'
+import { recentIds, type UnifiedCloudJob, getTenantJob } from '../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
-  const ids = (await redisCommand(event, ['LRANGE', recentKey, 0, 29]) || []) as string[]
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
+  const ids = await recentIds(event, tenantId, 30, redisCommand)
   const jobs: UnifiedCloudJob[] = []
   for (const id of ids) {
-    const job = await getJson<UnifiedCloudJob>(event, jobKey(id))
+    const job = await getTenantJob(event, tenantId, id)
     if (job) {
       if (!job.kind) job.kind = job.companyCode ? 'execute' : 'test'
       jobs.push(job)

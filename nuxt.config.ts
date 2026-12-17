@@ -23,7 +23,10 @@ export default defineNuxtConfig({
     redisToken: process.env.UPSTASH_REDIS_REST_TOKEN || '',
     agentDeviceId: process.env.TARABIL_AGENT_DEVICE_ID || 'asycuda-office-1',
     agentDeviceToken: process.env.TARABIL_AGENT_DEVICE_TOKEN || '',
-    mobilePin: process.env.TARABIL_MOBILE_PIN || '',
+    // سر لمرة واحدة لإنشاء أول مدير نظام. يمكن حذفه من Vercel بعد التهيئة.
+    bootstrapSecret: process.env.TARABIL_BOOTSTRAP_SECRET || '',
+    // للتطوير المحلي على http فقط؛ لا تضبطه على Vercel.
+    sessionCookieInsecure: process.env.TARABIL_SESSION_COOKIE_INSECURE === '1',
   },
   css: ['~/assets/css/main.css'],
   compatibilityDate: '2024-11-01'

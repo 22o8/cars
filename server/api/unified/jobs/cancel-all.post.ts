@@ -1,13 +1,13 @@
 import { getJson, redisCommand, setJson } from '../../../utils/redis'
-import { requireMobilePin } from '../../../utils/security'
-import { jobKey, queueKey, recentKey, type UnifiedCloudJob } from '../../../utils/unified'
+import { requirePage } from '../../../utils/session'
+import { jobKey, queueKey, recentIds, type UnifiedCloudJob, getTenantJob } from '../../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
-  const ids = (await redisCommand(event, ['LRANGE', recentKey, 0, 99]) || []) as string[]
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
+  const ids = await recentIds(event, tenantId, 100, redisCommand)
   let stopped = 0
   for (const id of ids) {
-    const job = await getJson<UnifiedCloudJob>(event, jobKey(id))
+    const job = await getTenantJob(event, tenantId, id)
     if (!job || !['pending', 'processing', 'needs_review', 'cancelling'].includes(job.status)) continue
     job.status = 'cancelled'
     job.cancelRequested = true

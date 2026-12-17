@@ -1,47 +1,23 @@
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createJiti } from 'jiti'
+import { installFakeRedis } from './fakeRedis.mjs'
 const jiti = createJiti(import.meta.url)
-const store = new Map()
-const config = {mobilePin:'test-only-pin',agentDeviceId:'test-device',agentDeviceToken:'test-only-token',redisUrl:'https://redis.invalid',redisToken:'test-only-redis'}
-globalThis.defineEventHandler = handler => handler
-globalThis.useRuntimeConfig = () => config
-globalThis.getHeader = (event,key) => event.headers?.[key]
-globalThis.setHeader = (event,key,value) => { (event.responseHeaders ||= {})[key] = value }
-globalThis.readBody = async event => event.body
-globalThis.getRouterParam = (event,key) => event.params?.[key]
-globalThis.createError = data => Object.assign(new Error(data.statusMessage),data)
-globalThis.fetch = async (url,options) => {
- assert.equal(url,config.redisUrl)
- const [cmd,key,...args]=JSON.parse(options.body)
- let result=null
- if(cmd==='SET'){store.set(key,String(args[0]));result='OK'}
- else if(cmd==='EVAL' && key.includes('local cached=')) {
-  const [keyCount,queue,recent,requestKey,raw,fingerprint]=args
-  assert.equal(keyCount,3)
-  const cached=store.get(requestKey)
-  if(cached) result=JSON.parse(cached).fingerprint===fingerprint ? cached : JSON.stringify({conflict:true})
-  else {
-   const jobs=JSON.parse(raw)
-   for(const job of jobs){
-    store.set('tarabil:unified:job:'+job.id,JSON.stringify(job))
-    store.set(queue,[job.id,...(store.get(queue)||[])])
-    store.set(recent,[job.id,...(store.get(recent)||[])])
-   }
-   store.set(recent,store.get(recent).slice(0,50))
-   result=JSON.stringify({jobs,fingerprint});store.set(requestKey,result)
-  }
- }
- else if(cmd==='GET') result=store.get(key)||null
- else if(cmd==='LPUSH'){ const list=store.get(key)||[];list.unshift(...args);store.set(key,list);result=list.length }
- else if(cmd==='LTRIM'){store.set(key,(store.get(key)||[]).slice(Number(args[0]),Number(args[1])+1));result='OK'}
- else if(cmd==='LRANGE'){result=(store.get(key)||[]).slice(Number(args[0]),Number(args[1])+1)}
- else if(cmd==='LREM'){const list=store.get(key)||[];const value=String(args[1]);const next=list.filter(x=>String(x)!==value);result=list.length-next.length;store.set(key,next)}
- else if(cmd==='DEL'){result=store.delete(key)?1:0}
- else if(cmd==='PING') result='PONG'
- else throw Error('Unexpected command: '+cmd)
- return {ok:true,json:async()=>({result})}
+// v2: الهاتف يستخدم جلسة حساب بدل PIN. الجهاز test-device هو جهاز الشركة الافتراضية (إعداد Vercel القديم).
+const config = {agentDeviceId:'test-device',agentDeviceToken:'test-only-token',redisUrl:'https://redis.invalid',redisToken:'test-only-redis'}
+const store = installFakeRedis(config)
+const accounts = await jiti.import('../server/utils/accounts.ts')
+const loginApi = await jiti.import('../server/api/auth/login.post.ts', { default: true })
+const RECENT = 'tarabil:t:default:unified:recent'
+let sessionCookies = {}
+async function signIn(){
+ const ev={headers:{},context:{}}
+ await accounts.createTenant(ev,{id:'default',name:'الافتراضية',code:'MAIN1'})
+ await accounts.createUser(ev,{tenantId:'default',username:'clerk',displayName:'مخلص',password:'clerk-pass-1',pages:['unified']})
+ const e={headers:{},context:{},body:{username:'clerk',password:'clerk-pass-1',tenantCode:'MAIN1'}}
+ await loginApi(e); sessionCookies={tarabil_session:e.setCookies.tarabil_session.value}
 }
+const queueLen=()=> (store.get('tarabil:unified:queue:test-device')||[]).length
 const load=path=>jiti.import('../server/api/'+path,{default:true})
 const testJob=await load('unified/test.post.ts')
 const create=await load('unified/create.post.ts')
@@ -56,19 +32,19 @@ const clearAll=await load('unified/jobs/clear.delete.ts')
 const control=await load('agent/jobs/[id]/control.get.ts')
 const review=await load('agent/jobs/[id]/review.post.ts')
 const reviewDecision=await load('unified/jobs/[id]/review-decision.post.ts')
-const mobile=()=>({headers:{'x-tarabil-mobile-pin':config.mobilePin}})
+const mobile=()=>({headers:{},cookies:{...sessionCookies},context:{}})
 const agent=body=>({headers:{authorization:'Bearer '+config.agentDeviceToken,'x-tarabil-device-id':config.agentDeviceId},body})
-beforeEach(()=>store.clear())
+beforeEach(async()=>{store.clear();await signIn()})
 test('test job requires no company',async()=>{
  const {job}=await testJob(mobile())
  assert.equal(job.kind,'test_navigation');assert.equal(job.companyCode,'')
  assert.deepEqual(store.get('tarabil:unified:queue:test-device'),[job.id])
 })
-test('invalid PIN does not enqueue',async()=>{
- await assert.rejects(()=>testJob({headers:{}}),{statusCode:401});assert.equal(store.size,0)
+test('request without a session does not enqueue',async()=>{
+ await assert.rejects(()=>testJob({headers:{},context:{}}),{statusCode:401});assert.equal(queueLen(),0)
 })
 test('production request without company code does not enqueue',async()=>{
- await assert.rejects(()=>create(mobile()),{statusCode:400});assert.equal(store.size,0)
+ await assert.rejects(()=>create(mobile()),{statusCode:400});assert.equal(queueLen(),0)
 })
 test('completion requires screenshot and explicit success evidence',async()=>{
  const {job}=await testJob(mobile());job.status='processing';store.set('tarabil:unified:job:'+job.id,JSON.stringify(job))
@@ -115,7 +91,7 @@ test('cancel all stops queued jobs and clear all removes history',async()=>{
  const stopped=await cancelAll(mobile());assert.equal(stopped.stopped,2)
  assert.equal(JSON.parse(store.get('tarabil:unified:job:'+a.id)).status,'cancelled')
  const cleared=await clearAll(mobile());assert.equal(cleared.deleted,2)
- assert.equal(store.get('tarabil:unified:recent').length,0)
+ assert.equal(store.get(RECENT).length,0)
 })
 
 test('unexpected ASYCUDA screen pauses job for interactive review',async()=>{
@@ -187,7 +163,7 @@ test('invalid vehicle counts never enqueue',async()=>{
   if(vehicleCount===null) continue
   await assert.rejects(()=>create({...mobile(),body:{companyCode:'123',vehicleCount}}),{statusCode:400})
  }
- assert.equal(store.size,0)
+ assert.equal(queueLen(),0)
 })
 
 

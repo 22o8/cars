@@ -1,5 +1,5 @@
 import { redisCommand } from '../../utils/redis'
-import { requireAgent } from '../../utils/security'
+import { requireAgent } from '../../utils/devices'
 import { agentSeenKey, queueKey } from '../../utils/unified'
 const claim = `
 for i=1,10 do
@@ -9,7 +9,8 @@ for i=1,10 do
  local raw=redis.call('GET',key)
  if raw then
   local job=cjson.decode(raw)
-  if job.status=='pending' and job.deviceId==ARGV[1] then
+  local jt=job.tenantId or 'default'
+  if job.status=='pending' and job.deviceId==ARGV[1] and jt==ARGV[3] then
    job.status='processing'
    job.startedAt=ARGV[2]
    job.attempts=(job.attempts or 0)+1
@@ -22,8 +23,8 @@ end
 return nil`
 export default defineEventHandler(async (event) => {
   setHeader(event, 'Cache-Control', 'no-store')
-  const deviceId = requireAgent(event)
+  const { deviceId, tenantId } = await requireAgent(event)
   await redisCommand(event, ['SET', agentSeenKey(deviceId), new Date().toISOString(), 'EX', 180])
-  const raw = await redisCommand(event, ['EVAL', claim, 1, queueKey(deviceId), deviceId, new Date().toISOString()])
+  const raw = await redisCommand(event, ['EVAL', claim, 1, queueKey(deviceId), deviceId, new Date().toISOString(), tenantId])
   return { ok: true, job: raw ? JSON.parse(String(raw)) : null }
 })

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 const route = useRoute()
 const id = String(route.params.id || '')
-const mobilePin = ref('')
+// v2: الدخول بحساب المخلّص؛ لا يوجد PIN.
+const mobilePin = ref('session')
 const pinDraft = ref('')
 const job = ref<any>(null)
 const procedureNumber = computed(() => {
@@ -40,7 +41,7 @@ const historyScreenshotUrl = ref('')
 const historyScreenshotTitle = ref('')
 let timer:any = null
 
-function headers(){ return { 'X-Tarabil-Mobile-Pin': mobilePin.value.trim() } }
+function headers(){ return {} as Record<string,string> }
 function fmt(iso?:string){ if(!iso) return ''; try { return new Date(iso).toLocaleString('ar-IQ') } catch { return iso } }
 function statusLabel(s?:string){ return ({pending:'بانتظار الجهاز',processing:'جاري التنفيذ',needs_review:'بانتظار قرارك',cancelling:'جاري الإيقاف',done:'مكتمل',failed:'فشل',cancelled:'تم الإيقاف'} as any)[s || ''] || s || '' }
 function reviewStateLabel(s?:string){
@@ -134,8 +135,7 @@ async function remove(){
 }
 
 onMounted(async()=>{
-  mobilePin.value=sessionStorage.getItem('tarabil.mobile.pin') || ''
-  pinDraft.value=mobilePin.value
+  sessionStorage.removeItem('tarabil.mobile.pin')
   await refresh()
   timer=setInterval(refresh,3000)
 })
@@ -149,7 +149,6 @@ onBeforeUnmount(()=>{ if(timer) clearInterval(timer); if(reviewScreenshotUrl.val
   </section>
 
   <div v-if="errorMessage" class="notice danger notice-v2">{{errorMessage}}</div>
-  <section v-if="!mobilePin" class="card card-v2 pin-unlock-card auth-gate"><div class="auth-icon">#</div><div><span class="eyebrow">وصول محمي</span><h2>أدخل PIN لفتح تفاصيل الطلب</h2><p>استخدم نفس رمز الدخول الموجود في صفحة رقم الإجراء الموحد.</p><div class="pin-unlock-row"><input v-model="pinDraft" class="input input-lg" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" @keyup.enter="unlockDetails"><button class="btn primary" @click="unlockDetails">فتح الطلب</button></div></div></section>
   <section v-else-if="loading" class="card card-v2 loading-card"><div class="loading-dot"></div><p>جاري تحميل الطلب...</p></section>
 
   <template v-else-if="job">
@@ -172,6 +171,7 @@ onBeforeUnmount(()=>{ if(timer) clearInterval(timer); if(reviewScreenshotUrl.val
       <div class="decision-icon">!</div><div><span class="eyebrow">يتطلب قرارك الآن</span><h2>{{job.review.state==='PROCEDURE_CREATED_WAITING_COMPLETION'?'تم إنشاء رقم الإجراء':'ظهرت شاشة داخل ASYCUDA'}}</h2><p v-if="job.review.state==='PROCEDURE_CREATED_WAITING_COMPLETION'">راجع الرقم والصورة أدناه. الإنجاز النهائي لن يتم إلا بعد موافقتك.</p><p v-else>توقف الـAgent بأمان ورفع صورة الشاشة. اختر الإغلاق والمتابعة أو إيقاف الطلب.</p></div>
     </section>
 
+    <section v-if="job.status==='failed' && (job.error || job.statusCode)" class="notice danger notice-v2 failure-detail"><b>سبب الفشل</b><span v-if="job.error">{{job.error}}</span><code v-if="job.statusCode" class="ltr-field">{{job.statusCode}}</code></section>
     <section v-if="job.message && job.status!=='needs_review'" class="card card-v2 live-progress"><div class="live-indicator"><span></span></div><div><small>حالة التنفيذ الآن</small><b>{{job.message}}</b></div></section>
 
     <section v-if="job.review" class="card card-v2 review-card review-card-v2">

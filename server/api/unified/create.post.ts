@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { redisCommand } from '../../utils/redis'
-import { requireMobilePin } from '../../utils/security'
+import { requirePage } from '../../utils/session'
+import { deviceForTenant } from '../../utils/devices'
 import { queueKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
 
 // One atomic publication: retries of the same mobile request cannot enqueue twice.
@@ -23,8 +24,8 @@ redis.call('SET',KEYS[3],result,'EX',604800)
 return result`
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
-  const cfg = useRuntimeConfig(event)
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
+  const deviceId = await deviceForTenant(event, tenantId)
   const body = await readBody(event)
   const companyCode = String(body?.companyCode || '').replace(/\D/g, '').slice(0, 20)
   if (!companyCode) throw createError({ statusCode: 400, statusMessage: 'رمز الشركة مطلوب.' })
@@ -40,7 +41,7 @@ export default defineEventHandler(async (event) => {
   const id = randomUUID()
   const job: UnifiedCloudJob = {
     id, kind: 'execute', status: 'pending',
-    deviceId: String(cfg.agentDeviceId || 'asycuda-office-1'),
+    tenantId, deviceId,
     companyCode, batchId, vehicleCount, vehicleIndex,
     companyName: String(body?.companyName || '').slice(0, 180),
     serial: String(body?.serial || '').slice(0, 120),
@@ -50,8 +51,8 @@ export default defineEventHandler(async (event) => {
   }
   const first = jobs[0]!
   const fingerprint = JSON.stringify([first.companyCode, first.companyName, first.serial, vehicleCount])
-  const raw = await redisCommand(event, ['EVAL', publishBatch, 3, queueKey(first.deviceId), recentKey,
-    `tarabil:unified:request:${first.deviceId}:${requestId}`, JSON.stringify(jobs), fingerprint])
+  const raw = await redisCommand(event, ['EVAL', publishBatch, 3, queueKey(first.deviceId), recentKey(tenantId),
+    `tarabil:unified:request:${tenantId}:${first.deviceId}:${requestId}`, JSON.stringify(jobs), fingerprint])
   const result = JSON.parse(String(raw)) as { conflict?: boolean; jobs: UnifiedCloudJob[] }
   if (result.conflict) throw createError({ statusCode: 409, statusMessage: 'معرّف الطلب مستخدم لبيانات أخرى.' })
   return { ok: true, job: result.jobs[0], jobs: result.jobs, vehicleCount: result.jobs.length }

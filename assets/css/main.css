@@ -263,3 +263,37 @@ html[data-theme="dark"] .mobile-drawer{background:var(--surface)}
   .main{display:block!important;min-width:0!important}
   .content-wrap{display:block!important;width:min(1500px,100%)!important;margin:0 auto!important}
 }
+
+/* v2: تسجيل الدخول والتهيئة */
+.auth-shell{min-height:100vh;display:grid;place-content:center;gap:18px;padding:24px 16px;background:var(--bg)}
+.auth-brand{display:flex;align-items:center;gap:11px;justify-content:center}
+.auth-brand .brand-mark{color:#fff}
+.auth-brand b{display:block;font-size:20px}.auth-brand small{display:block;color:var(--muted);font-size:11px}
+.auth-card{width:min(420px,calc(100vw - 32px));display:grid;gap:13px}
+.auth-card h1{margin:0;font-size:24px}.auth-card>p,.auth-form>p{margin:0;color:var(--muted);font-size:12px;line-height:1.7}
+.auth-form{display:grid;gap:12px}
+.auth-setup-link{text-align:center;font-size:12px;color:var(--primary);text-decoration:none;font-weight:700}
+.logout-btn{color:#dce7e8;border-color:#ffffff22;width:100%;margin-top:8px}
+.failure-detail{display:grid;gap:5px;margin-bottom:14px}.failure-detail code{font-size:11px;opacity:.8}
+/* v2: إدارة الموظفين */
+.admin-layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;align-items:start}
+.admin-main{display:grid;gap:16px;min-width:0}
+.tenant-list{display:grid;gap:6px;margin-bottom:16px}
+.tenant-item{display:grid;gap:2px;text-align:right;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:11px;padding:10px 12px;cursor:pointer}
+.tenant-item.active{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary)}
+.tenant-item.off{opacity:.6}.tenant-item small{color:var(--muted);font-size:11px}
+.tenant-off{font-size:9px;color:var(--danger);font-weight:800;margin-inline-start:6px}
+.admin-form{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px}.admin-form h3{margin:0;font-size:14px}
+.admin-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}.admin-grid .full{grid-column:1/-1}
+.staff-list{display:grid;gap:8px}
+.staff-row{display:grid;grid-template-columns:43px minmax(0,1fr) auto;gap:12px;align-items:start;border:1px solid var(--line);border-radius:13px;padding:12px}
+.staff-row.off{opacity:.65}
+.staff-main{display:grid;gap:6px;min-width:0}.staff-main small{color:var(--muted);font-size:11px}
+.staff-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.page-checks{display:flex;flex-wrap:wrap;gap:8px}.page-checks label{display:flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:9px;padding:7px 9px;font-size:12px;cursor:pointer}
+.row-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap;width:100%}
+.warn-pill{background:#fff2d9;color:#8a5b00}
+.token-box{margin:14px 0 0;border:1px dashed var(--primary);border-radius:12px;padding:12px;display:grid;gap:6px}
+.token-box p{margin:0;font-size:11px;color:var(--muted);line-height:1.7}.token-box code{word-break:break-all;font-size:12px;background:var(--bg);padding:6px 8px;border-radius:8px;flex:1}
+@media(max-width:900px){.admin-layout,.admin-grid{grid-template-columns:1fr}.staff-row{grid-template-columns:43px minmax(0,1fr)}.staff-actions{grid-column:1/-1;justify-content:flex-start}}
+.admin-grid .field,.admin-form .field{min-width:0}.admin-grid .input,.admin-form .input,.auth-card .input{width:100%;min-width:0;box-sizing:border-box}

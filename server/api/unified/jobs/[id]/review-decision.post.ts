@@ -1,13 +1,13 @@
 import { getJson, setJson } from '../../../../utils/redis'
-import { requireMobilePin } from '../../../../utils/security'
-import { jobKey, type ReviewDecision, type UnifiedCloudJob } from '../../../../utils/unified'
+import { requirePage } from '../../../../utils/session'
+import { jobKey, type ReviewDecision, type UnifiedCloudJob, getTenantJob } from '../../../../utils/unified'
 
 const allowed = new Set<ReviewDecision>(['dismiss_and_resume', 'keep_and_stop', 'resume', 'stop', 'finalize_and_complete'])
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
   const id = getRouterParam(event, 'id') || ''
-  const job = await getJson<UnifiedCloudJob>(event, jobKey(id))
+  const job = await getTenantJob(event, tenantId, id)
   if (!job) throw createError({ statusCode: 404, statusMessage: 'الطلب غير موجود.' })
   if (!job.review?.id || job.status !== 'needs_review') throw createError({ statusCode: 409, statusMessage: 'لا يوجد قرار معلق لهذا الطلب.' })
   if (job.review.decision) throw createError({ statusCode: 409, statusMessage: 'تم إرسال قرار لهذا الطلب مسبقاً.' })

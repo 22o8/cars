@@ -17,7 +17,12 @@ function rid(prefix = '') { return prefix + Math.random().toString(36).slice(2, 
 
 export function useTransactions() {
   const transactions = useState<Transaction[]>('transactions', () => [])
-  const companies = useState<Company[]>('companies', () => DEFAULT_COMPANIES.map(c => ({ ...c })))
+  const session = useSession()
+  // كل شركة تخليص لها نسخة محلية منفصلة في المتصفح، حتى لا تُرفع بيانات شركة إلى حساب شركة أخرى.
+  const tenantId = () => session.tenant.value?.id || ''
+  const isDefaultTenant = () => tenantId() === 'default'
+  const storageKey = () => `${STORAGE_KEY}:${tenantId()}`
+  const companies = useState<Company[]>('companies', () => isDefaultTenant() ? DEFAULT_COMPANIES.map(c => ({ ...c })) : [])
   const initialized = useState<boolean>('dbInitializedV5', () => false)
   const cloudStarted = useState<boolean>('cloudSyncStartedV1', () => false)
   const cloudRevision = useState<number>('cloudRevisionV1', () => -1)
@@ -46,6 +51,7 @@ export function useTransactions() {
     const tx: Transaction = {
       id: raw.id || rid('t_'), serial: raw.serial || '', createdAt: raw.createdAt || now(), updatedAt: raw.updatedAt || now(),
       companyId: raw.companyId || '', companyName: raw.companyName || '', companyCode: raw.companyCode || '',
+      direction: raw.direction === 'export' ? 'export' : 'import',
       driverName: raw.driverName || '', vehicleNumber: raw.vehicleNumber || '', goods: raw.goods || '',
       unifiedProcedureNo: raw.unifiedProcedureNo || '', declarationNo: raw.declarationNo || '', notes: raw.notes || '',
       needsVeterinary: !!raw.needsVeterinary, needsAgriculture: !!raw.needsAgriculture,
@@ -70,15 +76,17 @@ export function useTransactions() {
   }
 
   function saveLocal() {
-    if (!import.meta.client) return
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ transactions: transactions.value, companies: companies.value }))
+    if (!import.meta.client || !tenantId()) return
+    localStorage.setItem(storageKey(), JSON.stringify({ transactions: transactions.value, companies: companies.value }))
   }
 
   function loadLocal() {
-    if (!import.meta.client || initialized.value) return
+    if (!import.meta.client || initialized.value || !tenantId()) return
     initialized.value = true
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || OLD_STORAGE_KEYS.map(k => localStorage.getItem(k)).find(Boolean)
+      // النسخ القديمة غير المقسمة تخص الشركة الافتراضية فقط.
+      const legacy = isDefaultTenant() ? [STORAGE_KEY, ...OLD_STORAGE_KEYS].map(k => localStorage.getItem(k)).find(Boolean) : null
+      const raw = localStorage.getItem(storageKey()) || legacy
       if (!raw) return
       const data = JSON.parse(raw)
       transactions.value = (data.transactions || []).map(normalizeTransaction)
@@ -167,7 +175,7 @@ export function useTransactions() {
   }
 
   function startCloudSync() {
-    if (!import.meta.client || cloudStarted.value) return
+    if (!import.meta.client || cloudStarted.value || !tenantId()) return
     cloudStarted.value = true
     void bootstrapCloud()
     const w = window as any
@@ -199,6 +207,7 @@ export function useTransactions() {
     const tx: Transaction = {
       id: rid('t_'), serial: nextSerial(), createdAt: now(), updatedAt: now(),
       companyId: company?.id || '', companyName: company?.name || '', companyCode: company?.code || '',
+      direction: input.direction === 'export' ? 'export' : 'import',
       driverName: input.driverName || '', vehicleNumber: input.vehicleNumber || '', goods: input.goods || '',
       unifiedProcedureNo: input.unifiedProcedureNo || '', declarationNo: '', notes: input.notes || '',
       needsVeterinary: !!input.needsVeterinary, needsAgriculture: !!input.needsAgriculture,

@@ -1,40 +1,36 @@
 import type { Role, User } from '~/types'
-import { roleStageMap } from '~/utils/stages'
+import { PAGE_PERMISSIONS, pageKeyForPath } from '~/utils/permissions'
+
+// v2: المستخدم الحالي يأتي من حساب حقيقي (useSession). لا يوجد تبديل مستخدمين.
+// الصلاحيات تُفرض على الخادم؛ هنا فقط إخفاء ما لا يستطيع المستخدم فتحه.
+// role يبقى 'admin' للتوافق مع الصفحات القديمة: أي مخلّص يستطيع إنجاز أي مرحلة.
 
 const roleLabels: Record<Role, string> = {
-  admin: 'مدير النظام', unified: 'موظف رقم الإجراء الموحد', asycuda: 'موظف السكودة', inspection: 'موظف الكشف', customs: 'الأمور الكمركية',
+  admin: 'مدير النظام', unified: 'موظف رقم الإجراء الموحد', asycuda: 'موظف الأسكودة', inspection: 'موظف الكشف', customs: 'الأمور الكمركية',
   checks: 'موظف الفحص والتتبع', audit: 'التدقيق', cashier: 'الصندوق', completion: 'الإنجاز', computer: 'الحاسبة',
   transport: 'النقل البري', archive: 'التفريغ والأرشفة', delivery: 'التسليم', viewer: 'مشاهدة فقط'
 }
 
 export function useAuth() {
-  const users = useState<User[]>('users', () => [
-    { id: 'u1', name: 'مسؤول النظام', role: 'admin', active: true },
-    { id: 'u2', name: 'موظف رقم الإجراء الموحد', role: 'unified', active: true },
-    { id: 'u3', name: 'موظف السكودة', role: 'asycuda', active: true },
-    { id: 'u4', name: 'موظف الكشف', role: 'inspection', active: true },
-    { id: 'u5', name: 'موظف الأمور الكمركية', role: 'customs', active: true },
-    { id: 'u6', name: 'موظف الفحص والتتبع', role: 'checks', active: true },
-    { id: 'u7', name: 'موظف التدقيق', role: 'audit', active: true },
-    { id: 'u8', name: 'موظف الصندوق', role: 'cashier', active: true },
-    { id: 'u9', name: 'موظف الإنجاز', role: 'completion', active: true },
-    { id: 'u10', name: 'موظف الحاسبة', role: 'computer', active: true },
-    { id: 'u11', name: 'موظف النقل البري', role: 'transport', active: true },
-    { id: 'u12', name: 'موظف الأرشفة', role: 'archive', active: true },
-    { id: 'u13', name: 'موظف التسليم', role: 'delivery', active: true }
-  ])
-  const currentUserId = useCookie<string>('tarabil.currentUser', { default: () => 'u1', sameSite: 'lax' })
-  const currentUser = computed(() => users.value.find(u => u.id === currentUserId.value) || users.value[0])
-  const can = (roles: string[]) => roles.includes(currentUser.value.role)
+  const { user, tenant, isAdmin, canSee } = useSession()
+  const currentUser = computed<User>(() => ({ id: user.value?.id || '', name: user.value?.displayName || '', role: 'admin', active: true }))
+  const users = computed<User[]>(() => user.value ? [currentUser.value] : [])
+  const can = (_roles: string[]) => !!user.value
+  const roleTitle = computed(() => isAdmin.value ? 'مدير النظام' : (tenant.value?.name || 'مخلّص'))
 
-  function homePath(role: Role = currentUser.value.role) {
-    if (role === 'admin' || role === 'viewer') return '/'
-    if (role === 'unified') return '/unified-procedure'
-    if (role === 'asycuda') return '/asycuda'
-    if (role === 'archive') return '/archive'
-    const stage = roleStageMap[role]
-    return stage ? `/transactions?stage=${stage}` : '/'
+  function homePath() {
+    if (!user.value) return '/login'
+    const first = PAGE_PERMISSIONS.find(p => canSee(p.key))
+    return first ? first.path : '/no-access'
   }
 
-  return { users, currentUserId, currentUser, can, roleLabels, homePath }
+  function canOpen(path: string) {
+    const key = pageKeyForPath(path)
+    if (key === 'login') return true
+    if (key === 'admin') return isAdmin.value
+    if (!key) return !!user.value
+    return canSee(key)
+  }
+
+  return { users, currentUser, can, roleLabels, roleTitle, homePath, canOpen }
 }

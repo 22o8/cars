@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { roleStageMap } from '~/utils/stages'
 
 const route = useRoute()
-const { users, currentUserId, currentUser, roleLabels, homePath } = useAuth()
+const { currentUser, roleTitle, canOpen } = useAuth()
+const { tenant, logout } = useSession()
+// إعادة تحميل كاملة بعد الخروج تمسح بيانات الشركة من الذاكرة.
+async function signOut(){ await logout(); window.location.assign('/login') }
 
 const theme = useState<'light'|'dark'>('ui-theme', () => 'light')
 const mobileMenuOpen = ref(false)
@@ -28,28 +30,17 @@ const adminNav = [
   { to: '/asycuda', path: '/asycuda', label: 'السكودة', icon: 'A' },
   { to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' },
   { to: '/settings/companies', path: '/settings/companies', label: 'الشركات', icon: '◫' },
-  { to: '/users', path: '/users', label: 'المستخدمون', icon: '♙' }
+  { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' }
 ]
 
-const nav = computed(() => {
-  const role = currentUser.value.role
-  if (role === 'admin') return adminNav
-  if (role === 'unified') return [{ to: '/unified-procedure', path: '/unified-procedure', label: 'رقم الإجراء الموحد', icon: '#' }]
-  if (role === 'asycuda') return [{ to: '/asycuda', path: '/asycuda', label: 'السكودة', icon: 'A' }]
-  if (role === 'archive') return [{ to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' }]
-  const stage = roleStageMap[role]
-  if (stage) return [{ to: `/transactions?stage=${stage}`, path: '/transactions', label: roleLabels[role], icon: '▤' }]
-  return [{ to: '/', path: '/', label: 'الرئيسية', icon: '⌂' }]
-})
+const nav = computed(() => adminNav.filter(item => canOpen(item.path)))
 
 function isActive(path:string) {
   return route.path === path || (path !== '/' && route.path.startsWith(path))
 }
 
 const mobilePrimary = computed(() => {
-  if (currentUser.value.role !== 'admin') return nav.value.slice(0, 4)
-  const wanted = ['/', '/transactions', '/unified-procedure', '/asycuda']
-  return wanted.map(path => adminNav.find(item => item.path === path)).filter(Boolean) as typeof adminNav
+  return nav.value.slice(0, 4)
 })
 
 const mobilePageTitle = computed(() => {
@@ -68,10 +59,6 @@ watch(mobileMenuOpen, (open) => {
   document.documentElement.classList.toggle('mobile-menu-open', open)
 })
 
-watch(() => currentUser.value.role, async () => {
-  closeMobileMenu()
-  await navigateTo(homePath())
-})
 
 onBeforeUnmount(() => {
   if (import.meta.client) document.documentElement.classList.remove('mobile-menu-open')
@@ -99,9 +86,9 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div class="userbox userbox-v2">
-        <div class="user-meta"><div class="user-avatar">{{currentUser.name?.slice(0,1) || 'م'}}</div><div><b>{{currentUser.name}}</b><small>{{ roleLabels[currentUser.role] }}</small></div></div>
-        <label>تبديل المستخدم — تجريبي</label>
-        <select v-model="currentUserId"><option v-for="u in users" :key="u.id" :value="u.id">{{u.name}}</option></select>
+        <div class="user-meta"><div class="user-avatar">{{currentUser.name?.slice(0,1) || 'م'}}</div><div><b>{{currentUser.name}}</b><small>{{ roleTitle }}</small></div></div>
+        <small v-if="tenant">{{ tenant.name }} · {{ tenant.code }}</small>
+        <button class="btn ghost mini logout-btn" type="button" @click="signOut">تسجيل الخروج</button>
       </div>
     </aside>
 
@@ -111,7 +98,7 @@ onBeforeUnmount(() => {
           <span></span><span></span><span></span>
         </button>
         <div class="mobile-appbar-title">
-          <small>{{ roleLabels[currentUser.role] }}</small>
+          <small>{{ roleTitle }}</small>
           <b>{{ mobilePageTitle }}</b>
         </div>
         <button class="mobile-theme-toggle" type="button" :aria-label="theme==='light'?'الوضع الداكن':'الوضع الفاتح'" @click="toggleTheme">{{ theme==='light' ? '◐' : '☀' }}</button>
@@ -146,7 +133,7 @@ onBeforeUnmount(() => {
 
         <div class="mobile-drawer-user">
           <div class="user-avatar">{{currentUser.name?.slice(0,1) || 'م'}}</div>
-          <div><b>{{currentUser.name}}</b><small>{{ roleLabels[currentUser.role] }}</small></div>
+          <div><b>{{currentUser.name}}</b><small>{{ roleTitle }}</small></div>
           <span class="drawer-online"><i></i> متصل</span>
         </div>
 
@@ -163,10 +150,10 @@ onBeforeUnmount(() => {
             <span class="drawer-tool-icon">{{ theme==='light' ? '◐' : '☀' }}</span>
             <span><b>{{ theme==='light' ? 'الوضع الداكن' : 'الوضع الفاتح' }}</b><small>المظهر الحالي: {{ theme==='light' ? 'فاتح' : 'داكن' }}</small></span>
           </button>
-          <label class="mobile-user-switch">
-            <span>تبديل المستخدم</span>
-            <select v-model="currentUserId"><option v-for="u in users" :key="u.id" :value="u.id">{{u.name}}</option></select>
-          </label>
+          <button type="button" @click="signOut">
+            <span class="drawer-tool-icon">⇥</span>
+            <span><b>تسجيل الخروج</b><small v-if="tenant">{{ tenant.name }}</small></span>
+          </button>
         </div>
       </aside>
     </Transition>

@@ -1,10 +1,11 @@
 import { redisCommand } from '../../../../utils/redis'
-import { requireMobilePin } from '../../../../utils/security'
-import { finalScreenshotKey, reviewScreenshotKey } from '../../../../utils/unified'
+import { requirePage } from '../../../../utils/session'
+import { finalScreenshotKey, reviewScreenshotKey, getTenantJob } from '../../../../utils/unified'
 
 export default defineEventHandler(async (event) => {
-  requireMobilePin(event)
+  const tenantId = (await requirePage(event, 'unified')).tenant.id
   const id = getRouterParam(event, 'id') || ''
+  if (!await getTenantJob(event, tenantId, id)) throw createError({ statusCode: 404, statusMessage: 'الطلب غير موجود.' })
   const query = getQuery(event)
   const reviewId = String(query.reviewId || '').trim()
   const mime = String(query.mime || 'image/jpeg')

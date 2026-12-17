@@ -11,3 +11,5 @@ local-agent/screenshots/
 local-agent/backups/
 local-agent/pending-result*
 **/__pycache__/
+
+_backups/
