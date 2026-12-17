@@ -1,6 +1,7 @@
 (function(){
   var KEY='tarabil.boot.recovery.v31';
-  function shellReady(){ return !!document.querySelector('.shell-v2, .mobile-appbar, .desktop-sidebar'); }
+  // v2: صفحات الدخول والتهيئة لها واجهة مستقلة (.auth-shell) وليست عطلاً.
+  function shellReady(){ return !!document.querySelector('.shell-v2, .mobile-appbar, .desktop-sidebar, .auth-shell, [data-app-ready]'); }
   async function recover(){
     if(shellReady()) { try{sessionStorage.removeItem(KEY)}catch(e){}; return; }
     var attempted=false;
