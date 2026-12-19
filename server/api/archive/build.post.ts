@@ -5,5 +5,5 @@ import { requirePage } from '../../utils/session'
 export default defineEventHandler(async (event) => {
   const { tenant, user } = await requirePage(event, 'archive')
   const body = await readBody(event)
-  return { ok: true, archive: await buildDailyArchive(event, tenant.id, String(body?.day || baghdadDay()), false, user) }
+  return { ok: true, archive: await buildDailyArchive(event, tenant.id, String(body?.day || baghdadDay()), false, user, body?.withDocs !== false) }
 })

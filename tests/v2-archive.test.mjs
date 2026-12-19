@@ -185,3 +185,16 @@ test('existing 65,500 export setting migrates once to 60,000 per car + 5,500 per
   await feesPost(BOSS({ body: { items: [{ ...items[0], amount: 65500 }] } }))
   assert.equal((await feesGet(BOSS())).items.length, 1)
 })
+
+test('save without documents: only the summary page, no unloading file', async () => {
+  const sample = await PDFDocument.create(); sample.addPage([842, 595])
+  await writeCloudFile(ev(), 'default', 'file_nd1', await sample.save(), 'application/pdf')
+  await writeCloudFile(ev(), 'default', 'file_nd2', await sample.save(), 'application/pdf')
+  await syncTx(CLERK({ body: { id: 'n1', serial: '1', createdAt: new Date().toISOString(), direction: 'export', attachments: [{ id: 'file_nd1', name: 'a.pdf', category: 'transaction-doc' }, { id: 'file_nd2', name: 'u.pdf', category: 'unloading-photo' }] } }))
+  const a = (await build(ARCH({ body: { day: today, withDocs: false } }))).archive
+  assert.equal(a.withDocs, false); assert.equal(a.unloadFileId, undefined)
+  assert.equal((await PDFDocument.load((await readCloudFile(ev(), 'default', a.txFileId)).bytes)).getPageCount(), 1)
+  const b = (await build(ARCH({ body: { day: today } }))).archive
+  assert.equal(b.withDocs, true); assert.ok(b.unloadFileId)
+  assert.equal((await PDFDocument.load((await readCloudFile(ev(), 'default', b.txFileId)).bytes)).getPageCount(), 2)
+})

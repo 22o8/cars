@@ -12,6 +12,8 @@ const busy = ref(''), toast = ref(''), error = ref('')
 const archives = ref<any[]>([])
 const from = ref(''), to = ref('')
 const purgeOpen = ref(false), purgeWord = ref('')
+// حفظ PDF مع مستندات المعاملات أو بالجدول والرسوم فقط.
+const withDocs = ref(true)
 
 const baghdadDay = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
 const today = computed(() => baghdadDay())
@@ -36,7 +38,7 @@ onMounted(() => { void fees.load(); void loadArchives() })
 async function buildToday() {
   busy.value = 'today'
   try {
-    const r: any = await $fetch('/api/archive/build', { method: 'POST', body: { day: today.value } })
+    const r: any = await $fetch('/api/archive/build', { method: 'POST', body: { day: today.value, withDocs: withDocs.value } })
     await loadArchives()
     await downloadPair(r.archive)
     notify(`تم الحفظ والتنزيل: ${r.archive.count} معاملة`)
@@ -69,7 +71,7 @@ const exported = ref<any[]>([])
 async function exportAll() {
   busy.value = 'export'; exported.value = []
   try {
-    const r: any = await $fetch('/api/archive/export', { method: 'POST', body: { from: from.value, to: to.value } })
+    const r: any = await $fetch('/api/archive/export', { method: 'POST', body: { from: from.value, to: to.value, withDocs: withDocs.value } })
     exported.value = r.export.files
     if (!r.export.files.length) notify('لا توجد معاملات في هذه الفترة')
     else if (r.export.files.length === 1) await downloadPair(r.export.files[0])
@@ -99,7 +101,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">اليوم {{ today }}</span><h2>معاملات اليوم ورسومها</h2></div>
-        <div class="right-actions"><button v-if="isAdmin" class="btn danger" :disabled="!!busy || !todayArchives.length" @click="delOpen = true">حذف أرشيف اليوم</button><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ والتنزيل…' : 'حفظ وتنزيل أرشيف اليوم' }}</button></div></div>
+        <div class="right-actions"><div class="docs-switch" role="group"><button type="button" :class="{on: withDocs}" @click="withDocs = true">مع المستندات</button><button type="button" :class="{on: !withDocs}" @click="withDocs = false">بدون مستندات</button></div><button v-if="isAdmin" class="btn danger" :disabled="!!busy || !todayArchives.length" @click="delOpen = true">حذف أرشيف اليوم</button><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ والتنزيل…' : 'حفظ وتنزيل أرشيف اليوم' }}</button></div></div>
       <div class="ops-chips"><span>معاملات اليوم <b>{{ todayList.length }}</b></span><span>رسوم اليوم <b>{{ formatIQD(todayTotal) }}</b></span><span v-for="b in todayBreakdown" :key="b.name">{{ b.name }} ({{ b.count }}): <b>{{ formatIQD(b.sum) }}</b></span></div>
       <div class="arch-list">
         <div v-for="t in todayList" :key="t.id" class="arch-row">
@@ -120,7 +122,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
         <section v-for="g in archiveDays" :key="g.day" class="arch-day-group">
           <b class="arch-day-title">{{ g.day }}</b>
           <div v-for="a in g.list" :key="a.id" class="arch-day">
-            <div><b>{{ timeOf(a.createdAt) }} <span v-if="a.auto" class="pill">تلقائي</span></b><small>{{ a.count }} معاملة · {{ formatIQD(a.total) }} · {{ size(a.txSize + (a.unloadSize || a.feesSize || 0)) }}{{ a.unloadCount ? ` · صور تفريغ ${a.unloadCount} معاملة` : '' }}{{ a.attachmentsSkipped ? ` · ${a.attachmentsSkipped} مستند غير مضمّن` : '' }}</small></div>
+            <div><b>{{ timeOf(a.createdAt) }} <span v-if="a.auto" class="pill">تلقائي</span><span v-if="a.withDocs === false" class="pill">بدون مستندات</span></b><small>{{ a.count }} معاملة · {{ formatIQD(a.total) }} · {{ size(a.txSize + (a.unloadSize || a.feesSize || 0)) }}{{ a.unloadCount ? ` · صور تفريغ ${a.unloadCount} معاملة` : '' }}{{ a.attachmentsSkipped ? ` · ${a.attachmentsSkipped} مستند غير مضمّن` : '' }}</small></div>
             <div class="right-actions">
               <button class="btn primary mini" :disabled="!!busy" @click="dl(a.txFileId, a.txName)">{{ busy === a.txFileId ? 'جاري التنزيل…' : 'ملف المعاملات' }}</button>
               <button v-if="a.unloadFileId" class="btn mini" :disabled="!!busy" @click="dl(a.unloadFileId, a.unloadName)">{{ busy === a.unloadFileId ? 'جاري التنزيل…' : 'أرشيف التفريغ' }}</button>
@@ -138,6 +140,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
       <div class="arch-export">
         <div class="field"><label>من تاريخ</label><input v-model="from" type="date" class="input"></div>
         <div class="field"><label>إلى تاريخ</label><input v-model="to" type="date" class="input"></div>
+        <div class="docs-switch" role="group"><button type="button" :class="{on: withDocs}" @click="withDocs = true">مع المستندات</button><button type="button" :class="{on: !withDocs}" @click="withDocs = false">بدون مستندات</button></div>
         <button class="btn primary" :disabled="!!busy" @click="exportAll">{{ busy === 'export' ? 'جاري التجهيز… قد يستغرق دقيقة' : 'تصدير PDF' }}</button>
       </div>
       <div v-if="exported.length" class="arch-days export-files">
