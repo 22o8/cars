@@ -46,34 +46,44 @@ test('mixed Arabic/number text keeps serials and dates intact', () => {
   assert.deepEqual(visualRuns('29181 أربيل').map(r => r.rtl ? 'R' : r.text), ['R', '29181'])
 })
 
-test('daily archive builds a real PDF with documents, per tenant only', async () => {
+test('each save is a separate version with two files: transactions (with documents) and fees', async () => {
   // مستند تجريبي من صفحتين (لا نستخدم مستندات عملاء حقيقية في الاختبارات)
   const sample = await PDFDocument.create(); sample.addPage([842, 595]); sample.addPage([842, 595])
-  const pdf = await sample.save()
-  await writeCloudFile(ev(), 'default', 'file_doc1', pdf, 'application/pdf')
+  await writeCloudFile(ev(), 'default', 'file_doc1', await sample.save(), 'application/pdf')
   await syncTx(CLERK({ body: { id: 't1', serial: '2026-00001', createdAt: new Date().toISOString(), companyName: 'شركة مراعي', driverName: 'مشتاق', vehicleNumber: '29181 أربيل', goods: 'حليب', direction: 'export', fees: [{ id: 'export_fee', name: 'رسم', amount: 65000 }], attachments: [{ id: 'file_doc1', name: 'm.pdf', category: 'transaction-doc' }] } }))
   await syncTx(CLERK({ body: { id: 't2', serial: '2026-00002', createdAt: '2020-01-01T00:00:00Z', companyName: 'قديمة', direction: 'import' } }))
   await assert.rejects(() => build(CLERK({ body: {} })), { statusCode: 403 })
-  const { archive } = await build(ARCH({ body: { day: today } }))
-  const again = (await build(ARCH({ body: { day: today } }))).archive
-  assert.notEqual(again.fileId, archive.fileId, 'every save is a new file so browsers never serve a stale copy')
-  assert.equal(await readCloudFile(ev(), 'default', archive.fileId), null, 'previous file removed')
-  assert.equal(archive.count, 1); assert.equal(archive.total, 65000); assert.equal(archive.attachmentsIncluded, 1)
-  const file = await readCloudFile(ev(), 'default', again.fileId)
-  const doc = await PDFDocument.load(file.bytes)
-  assert.ok(doc.getPageCount() >= 4, 'summary + cover + manifest pages')
-  assert.equal((await days(ARCH())).archives.length, 1)
+  const a1 = (await build(ARCH({ body: { day: today } }))).archive
+  assert.equal(a1.count, 1, 'only that day'); assert.equal(a1.total, 65000); assert.equal(a1.attachmentsIncluded, 1)
+  const tx = await PDFDocument.load((await readCloudFile(ev(), 'default', a1.txFileId)).bytes)
+  const fees = await PDFDocument.load((await readCloudFile(ev(), 'default', a1.feesFileId)).bytes)
+  assert.ok(tx.getPageCount() >= 4, 'summary + cover + 2 document pages')
+  assert.equal(fees.getPageCount(), 1, 'fees file has no documents')
+  await syncTx(CLERK({ body: { id: 't3', serial: '2026-00003', createdAt: new Date().toISOString(), direction: 'export', fees: [{ id: 'export_fee', name: 'رسم', amount: 65000 }] } }))
+  const a2 = (await build(ARCH({ body: { day: today } }))).archive
+  assert.equal(a2.count, 2); assert.notEqual(a2.txFileId, a1.txFileId)
+  const list = (await days(ARCH())).archives
+  assert.equal(list.length, 2, 'both versions are kept'); assert.equal(list[0].id, a2.id, 'newest first')
+  assert.ok(await readCloudFile(ev(), 'default', a1.txFileId), 'older version still downloadable')
   assert.equal((await days(B())).archives.length, 0, 'other tenant sees nothing')
-  assert.equal(await readCloudFile(ev(), (await accounts.getTenantByCode(ev(), 'BBB')).id, again.fileId), null)
 })
 
-test('export makes a separate PDF per day', async () => {
+test('versions older than 10 days are removed with their files', async () => {
+  const a = (await build(ARCH({ body: { day: today } }))).archive
+  const h = store.get('tarabil:t:default:archives')
+  h.set(a.id, JSON.stringify({ ...a, createdAt: new Date(Date.now() - 11 * 86400_000).toISOString() }))
+  assert.equal((await days(ARCH())).archives.length, 0)
+  assert.equal(await readCloudFile(ev(), 'default', a.txFileId), null)
+  assert.equal(await readCloudFile(ev(), 'default', a.feesFileId), null)
+})
+
+test('export makes separate transactions and fees files per day', async () => {
   await syncTx(CLERK({ body: { id: 't1', serial: '1', createdAt: new Date().toISOString(), direction: 'export' } }))
   await syncTx(CLERK({ body: { id: 't2', serial: '2', createdAt: '2020-01-01T00:00:00Z', direction: 'export' } }))
   const all = (await exp(ARCH({ body: {} }))).export
-  assert.equal(all.count, 2); assert.equal(all.files.length, 2, 'one file per day, days never mixed')
+  assert.equal(all.count, 2); assert.equal(all.files.length, 2, 'one pair per day, days never mixed')
   assert.deepEqual(all.files.map(f => f.day), ['2020-01-01', today])
-  assert.ok(all.files.every(f => f.count === 1))
+  assert.ok(all.files.every(f => f.count === 1 && f.txFileId && f.feesFileId))
   assert.equal((await exp(ARCH({ body: { from: today } }))).export.files.length, 1)
 })
 
@@ -81,6 +91,8 @@ test('cron needs the secret and archives every active tenant', async () => {
   await assert.rejects(() => cron(ev({ headers: { authorization: 'Bearer wrong' } })), { statusCode: 401 })
   const r = await cron(ev({ headers: { authorization: 'Bearer test-only-cron' }, query: { day: today } }))
   assert.equal(r.results.length, 2); assert.ok(r.results.every(x => !x.error))
+  await cron(ev({ headers: { authorization: 'Bearer test-only-cron' }, query: { day: today } }))
+  assert.equal((await days(ARCH())).archives.filter(a => a.auto).length, 1, 'automatic save happens once per day')
 })
 
 test('purge: admin only, needs the word, removes transactions and their files but keeps archives', async () => {
@@ -93,10 +105,10 @@ test('purge: admin only, needs the word, removes transactions and their files bu
   assert.equal(r.transactions, 1); assert.equal(r.files, 1)
   assert.equal((await syncState(BOSS())).transactions.length, 0)
   assert.equal(await readCloudFile(ev(), 'default', 'file_x'), null)
-  assert.equal((await days(ARCH())).archives.length, 1, 'daily archives are kept')
-  const kept = (await days(ARCH())).archives[0]
-  assert.equal(kept.count, 1)
+  const kept = (await days(ARCH())).archives
+  assert.equal(kept.length, 1, 'saved versions are kept after purge'); assert.equal(kept[0].count, 1)
   await build(ARCH({ body: { day: today } }))
-  await cron(ev({ headers: { authorization: 'Bearer test-only-cron' }, query: { day: today } }))
-  assert.equal((await days(ARCH())).archives[0].count, 1, 'archive is never replaced by an emptier one')
+  const after = (await days(ARCH())).archives
+  assert.equal(after.length, 2, 'a new save adds a version and never overwrites the old one')
+  assert.equal(after[1].count, 1)
 })

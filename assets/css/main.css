@@ -492,3 +492,4 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .mobile-theme-toggle{font-size:11px!important;font-weight:700;width:auto!important;padding:0 10px!important}
 .theme-toggle{grid-template-columns:1fr!important}
 .plat-check{grid-column:1/-1;font-size:12px;display:flex;align-items:center}.plat-check input{margin-inline-end:6px}
+.arch-day-group{display:grid;gap:6px}.arch-day-title{font-size:13px;margin-top:4px}

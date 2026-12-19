@@ -7,44 +7,82 @@ import { getTenant } from './accounts'
 import { baghdadDay, buildArchivePdf } from './archiveReport'
 import { deleteCloudFile, writeCloudFile } from './cloudFileStore'
 
-// الأرشيف اليومي: ملف PDF لكل يوم (معاملات أُنشئت في ذلك اليوم بتوقيت بغداد) يُحفظ في السحابة 45 يوماً.
-export const DAILY_TTL = 45 * 24 * 3600
+// الأرشيف: كل حفظ نسخة مستقلة (يمكن الحفظ أكثر من مرة في اليوم)، وكل نسخة ملفان:
+// ملف المعاملات (بياناتها ومستنداتها بدون مبالغ) وملف الرسوم وحده.
+// كل شيء يُحذف نهائياً بعد 10 أيام. الحفظ التلقائي منتصف الليل مرة واحدة لكل يوم.
+export const ARCHIVE_DAYS = 10
+export const DAILY_TTL = ARCHIVE_DAYS * 24 * 3600
 const key = (tenantId: string) => `tarabil:t:${assertTenantId(tenantId)}:archives`
 
-export interface DailyArchive { day: string; fileId: string; name: string; count: number; total: number; size: number; attachmentsIncluded: number; attachmentsSkipped: number; createdAt: string; auto: boolean }
+export interface DailyArchive {
+  id: string; day: string; createdAt: string; auto: boolean; count: number; total: number
+  txFileId: string; txName: string; txSize: number; feesFileId: string; feesName: string; feesSize: number
+  attachmentsIncluded: number; attachmentsSkipped: number
+}
 
+function normalizeRecord(field: string, raw: string): DailyArchive | null {
+  try {
+    const r = JSON.parse(raw)
+    if (r.txFileId) return r as DailyArchive
+    // صيغة قديمة (ملف واحد لكل يوم)
+    if (r.fileId) return { id: field, day: r.day, createdAt: r.createdAt, auto: !!r.auto, count: r.count, total: r.total, txFileId: r.fileId, txName: r.name, txSize: r.size, feesFileId: '', feesName: '', feesSize: 0, attachmentsIncluded: r.attachmentsIncluded || 0, attachmentsSkipped: r.attachmentsSkipped || 0 }
+  } catch {}
+  return null
+}
+
+/** النسخ المحفوظة خلال آخر 10 أيام، الأحدث أولاً. الأقدم تُحذف سجلاتها وملفاتها. */
 export async function listDailyArchives(event: H3Event, tenantId: string): Promise<DailyArchive[]> {
   const raw = await redisCommand(event, ['HGETALL', key(tenantId)])
-  const vals: string[] = Array.isArray(raw) ? raw.filter((_: any, i: number) => i % 2 === 1) : Object.values(raw || {}) as string[]
-  const cutoff = baghdadDay(new Date(Date.now() - DAILY_TTL * 1000).toISOString())
-  return vals.map(v => { try { return JSON.parse(v) as DailyArchive } catch { return null } })
-    .filter((a): a is DailyArchive => !!a && a.day >= cutoff)
-    .sort((a, b) => b.day.localeCompare(a.day))
+  const entries: [string, string][] = []
+  if (Array.isArray(raw)) for (let i = 0; i + 1 < raw.length; i += 2) entries.push([String(raw[i]), String(raw[i + 1])])
+  else for (const [k, v] of Object.entries(raw || {})) entries.push([k, String(v)])
+  const cutoff = Date.now() - DAILY_TTL * 1000
+  const keep: DailyArchive[] = []
+  for (const [field, value] of entries) {
+    const rec = normalizeRecord(field, value)
+    if (rec && Date.parse(rec.createdAt) >= cutoff) { keep.push(rec); continue }
+    await redisCommand(event, ['HDEL', key(tenantId), field])
+    if (rec) { await deleteCloudFile(event, tenantId, rec.txFileId).catch(() => {}); if (rec.feesFileId) await deleteCloudFile(event, tenantId, rec.feesFileId).catch(() => {}) }
+  }
+  return keep.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export function transactionsOfDay(transactions: any[], day: string) {
   return transactions.filter(t => baghdadDay(t.createdAt) === day)
 }
 
+async function buildPair(event: H3Event, tenantId: string, tenantName: string, list: any[], feeItems: any[], title: string, prefix: string, ttl: number) {
+  const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
+  const tx = await buildArchivePdf(event, { mode: 'transactions', tenantId, title, tenantName, transactions: list, feeItems, includeAttachments: true })
+  const fees = await buildArchivePdf(event, { mode: 'fees', tenantId, title: `رسوم ${title}`, tenantName, transactions: list, feeItems, includeAttachments: false })
+  const txFileId = `${prefix}_tx_${stamp}`, feesFileId = `${prefix}_fees_${stamp}`
+  await writeCloudFile(event, tenantId, txFileId, tx.bytes, 'application/pdf', ttl)
+  await writeCloudFile(event, tenantId, feesFileId, fees.bytes, 'application/pdf', ttl)
+  return { stamp, tx, fees, txFileId, feesFileId }
+}
+
 export async function buildDailyArchive(event: H3Event, tenantId: string, day: string, auto: boolean): Promise<DailyArchive> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw createError({ statusCode: 400, statusMessage: 'تاريخ غير صالح' })
+  if (auto) {
+    // الحفظ التلقائي مرة واحدة فقط لكل يوم.
+    const existing = (await listDailyArchives(event, tenantId)).find(a => a.auto && a.day === day)
+    if (existing) return existing
+  }
   const [state, feeItems, tenant] = await Promise.all([getSharedState(event, tenantId), getFeeItems(event, tenantId), getTenant(event, tenantId)])
   const list = transactionsOfDay(state.transactions, day)
-  // لا نستبدل أرشيفاً محفوظاً بنسخة أقل (مثلاً بعد التصفية)، والتشغيل التلقائي لا يكرر يوماً محفوظاً.
-  const prevRaw = await redisCommand(event, ['HGET', key(tenantId), day])
-  if (prevRaw) {
-    const prev = JSON.parse(String(prevRaw)) as DailyArchive
-    if (auto || list.length < prev.count) return prev
+  const p = await buildPair(event, tenantId, tenant?.name || '', list, feeItems, `أرشيف يوم ${day}`, `archive_${day}`, DAILY_TTL)
+  const time = baghdadTimeShort()
+  const rec: DailyArchive = {
+    id: `${day}_${p.stamp}`, day, createdAt: new Date().toISOString(), auto, count: p.tx.count, total: p.fees.total,
+    txFileId: p.txFileId, txName: `معاملات-${day}-${time}.pdf`, txSize: p.tx.bytes.length,
+    feesFileId: p.feesFileId, feesName: `رسوم-${day}-${time}.pdf`, feesSize: p.fees.bytes.length,
+    attachmentsIncluded: p.tx.attachmentsIncluded, attachmentsSkipped: p.tx.attachmentsSkipped
   }
-  const r = await buildArchivePdf(event, { tenantId, title: `أرشيف يوم ${day}`, tenantName: tenant?.name || '', transactions: list, feeItems, includeAttachments: true })
-  // اسم ملف جديد في كل حفظ، حتى لا ينزّل المتصفح نسخة قديمة محفوظة عنده.
-  const fileId = `archive_${day}_${Date.now().toString(36)}`
-  await writeCloudFile(event, tenantId, fileId, r.bytes, 'application/pdf', DAILY_TTL)
-  const rec: DailyArchive = { day, fileId, name: `أرشيف-${day}.pdf`, count: r.count, total: r.total, size: r.bytes.length, attachmentsIncluded: r.attachmentsIncluded, attachmentsSkipped: r.attachmentsSkipped, createdAt: new Date().toISOString(), auto }
-  await redisCommand(event, ['HSET', key(tenantId), day, JSON.stringify(rec)])
-  if (prevRaw) { try { const prev = JSON.parse(String(prevRaw)); if (prev.fileId && prev.fileId !== fileId) await deleteCloudFile(event, tenantId, prev.fileId) } catch {} }
+  await redisCommand(event, ['HSET', key(tenantId), rec.id, JSON.stringify(rec)])
   return rec
 }
+
+const baghdadTimeShort = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(11, 16).replace(':', '')
 
 /** تصدير المعاملات: ملف PDF مستقل لكل يوم، فلا تختلط معاملات تاريخين في ملف واحد.
  * الملفات مؤقتة (يوم واحد) للتنزيل. الحد 31 يوماً في الطلب الواحد. */
@@ -59,13 +97,10 @@ export async function buildExportByDay(event: H3Event, tenantId: string, from = 
   }
   const days = [...byDay.keys()].sort()
   if (days.length > 31) throw createError({ statusCode: 400, statusMessage: `المعاملات موزعة على ${days.length} يوماً. اختر فترة لا تزيد على 31 يوماً.` })
-  const stamp = Date.now().toString(36)
   const files = []
   for (const day of days) {
-    const r = await buildArchivePdf(event, { tenantId, title: `معاملات يوم ${day}`, tenantName: tenant?.name || '', transactions: byDay.get(day)!, feeItems, includeAttachments: true })
-    const fileId = `export_${day}_${stamp}`
-    await writeCloudFile(event, tenantId, fileId, r.bytes, 'application/pdf', 24 * 3600)
-    files.push({ day, fileId, name: `معاملات-${day}.pdf`, size: r.bytes.length, count: r.count, total: r.total, attachmentsSkipped: r.attachmentsSkipped })
+    const p = await buildPair(event, tenantId, tenant?.name || '', byDay.get(day)!, feeItems, `معاملات يوم ${day}`, `export_${day}`, 24 * 3600)
+    files.push({ day, count: p.tx.count, total: p.fees.total, txFileId: p.txFileId, txName: `معاملات-${day}.pdf`, txSize: p.tx.bytes.length, feesFileId: p.feesFileId, feesName: `رسوم-${day}.pdf`, feesSize: p.fees.bytes.length, attachmentsSkipped: p.tx.attachmentsSkipped })
   }
   return { files, count: files.reduce((s, f) => s + f.count, 0), total: files.reduce((s, f) => s + f.total, 0) }
 }
