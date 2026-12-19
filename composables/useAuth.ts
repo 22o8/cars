@@ -12,14 +12,16 @@ const roleLabels: Record<Role, string> = {
 }
 
 export function useAuth() {
-  const { user, tenant, isAdmin, isOwner, canSee, platform } = useSession()
+  const { user, tenant, isAdmin, isOwner, isPlatform, canSee, platform } = useSession()
+  const PLATFORM_PATHS = ['/platform', '/users', '/server-check']
   const currentUser = computed<User>(() => ({ id: user.value?.id || '', name: user.value?.displayName || '', role: 'admin', active: true }))
   const users = computed<User[]>(() => user.value ? [currentUser.value] : [])
   const can = (_roles: string[]) => !!user.value
-  const roleTitle = computed(() => isOwner.value ? 'مالك النظام' : isAdmin.value ? `مدير ${tenant.value?.name || 'الشركة'}` : (tenant.value?.name || 'مخلّص'))
+  const roleTitle = computed(() => isPlatform.value ? 'لوحة إدارة النظام' : isOwner.value ? 'مالك النظام' : isAdmin.value ? `مدير ${tenant.value?.name || 'الشركة'}` : (tenant.value?.name || 'مخلّص'))
 
   function homePath() {
     if (!user.value) return '/login'
+    if (isPlatform.value) return '/platform'
     const first = PAGE_PERMISSIONS.find(p => canSee(p.key) && canOpen(p.path))
     return first ? first.path : '/no-access'
   }
@@ -27,6 +29,8 @@ export function useAuth() {
   function canOpen(path: string) {
     const key = pageKeyForPath(path)
     if (key === 'login') return true
+    // حساب لوحة الإدارة يرى صفحات الإدارة وفحص السيرفر فقط.
+    if (isPlatform.value) return PLATFORM_PATHS.some(p => path === p || path.startsWith(p + '/'))
     if (key === 'admin') return isAdmin.value
     if (key === 'owner') return isOwner.value
     if (key === 'unified' && platform.value.unifiedMaintenance && !path.startsWith('/maintenance')) return false

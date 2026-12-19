@@ -27,19 +27,24 @@ onMounted(() => {
 })
 
 const adminNav = [
-  { to: '/', path: '/', label: 'الرئيسية', icon: '⌂' },
-  { to: '/transactions', path: '/transactions', label: 'ساحة العمل', icon: '▤' },
-  { to: '/unified-procedure', path: '/unified-procedure', label: 'رقم الإجراء الموحد', icon: '#' },
-  { to: '/asycuda', path: '/asycuda', label: 'الأسكودة', icon: 'A' },
-  { to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' },
-  { to: '/settings/companies', path: '/settings/companies', label: 'الشركات', icon: '◫' },
-  { to: '/server-check', path: '/server-check', label: 'فحص سيرفر الأسيكودا', icon: '⚡' },
-  { to: '/settings/fees', path: '/settings/fees', label: 'الحسابات', icon: '€' },
-  { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' },
-  { to: '/platform', path: '/platform', label: 'لوحة الإدارة', icon: '★' }
+  { to: '/', path: '/', label: 'الرئيسية' },
+  { to: '/transactions', path: '/transactions', label: 'ساحة العمل' },
+  { to: '/unified-procedure', path: '/unified-procedure', label: 'رقم الإجراء الموحد' },
+  { to: '/asycuda', path: '/asycuda', label: 'الأسكودة' },
+  { to: '/archive', path: '/archive', label: 'الأرشفة' },
+  { to: '/settings/companies', path: '/settings/companies', label: 'الشركات' },
+  { to: '/server-check', path: '/server-check', label: 'فحص سيرفر الأسيكودا' },
+  { to: '/settings/fees', path: '/settings/fees', label: 'الحسابات' },
+  { to: '/users', path: '/users', label: 'الموظفون' },
+  { to: '/platform', path: '/platform', label: 'لوحة الإدارة' }
 ]
 
-const nav = computed(() => adminNav.filter(item => canOpen(item.path)))
+const { isPlatform } = useSession()
+// حساب لوحة الإدارة: اللوحة أولاً.
+const nav = computed(() => {
+  const list = adminNav.filter(item => canOpen(item.path))
+  return isPlatform.value ? [...list].sort((a, b) => (b.path === '/platform' ? 1 : 0) - (a.path === '/platform' ? 1 : 0)) : list
+})
 
 function isActive(path:string) {
   return route.path === path || (path !== '/' && route.path.startsWith(path))
@@ -82,20 +87,19 @@ onBeforeUnmount(() => {
       <div class="nav-caption">التنقل</div>
       <nav class="side-nav">
         <NuxtLink v-for="n in nav" :key="n.to" :to="n.to" :class="{active: isActive(n.path)}">
-          <span class="nav-icon">{{n.icon}}</span><span class="nav-label">{{n.label}}</span><span class="nav-arrow">‹</span>
+          <span class="nav-label">{{n.label}}</span>
         </NuxtLink>
       </nav>
       <div class="sidebar-tools">
         <button class="theme-toggle" type="button" :aria-label="theme==='light'?'تفعيل الوضع الداكن':'تفعيل الوضع الفاتح'" @click="toggleTheme">
-          <span class="theme-toggle-icon">{{ theme==='light' ? '◐' : '☀' }}</span>
           <span><b>{{ theme==='light' ? 'الوضع الداكن' : 'الوضع الفاتح' }}</b><small>تغيير مظهر النظام</small></span>
         </button>
       </div>
       <div class="userbox userbox-v2">
         <div class="user-meta"><div class="user-avatar">{{currentUser.name?.slice(0,1) || 'م'}}</div><div><b>{{currentUser.name}}</b><small>{{ roleTitle }}</small></div></div>
         <small v-if="tenant">{{ tenant.name }} · {{ tenant.code }}</small>
-        <button v-if="push.state.value==='off'" class="btn mini push-btn" type="button" :disabled="push.busy.value" @click="enablePush">🔔 تفعيل الإشعارات</button>
-        <small v-else-if="push.state.value==='on'" class="push-on">🔔 الإشعارات مفعلة</small>
+        <button v-if="push.state.value==='off'" class="btn mini push-btn" type="button" :disabled="push.busy.value" @click="enablePush">تفعيل الإشعارات</button>
+        <small v-else-if="push.state.value==='on'" class="push-on">الإشعارات مفعلة</small>
         <button class="btn ghost mini logout-btn" type="button" @click="signOut">تسجيل الخروج</button>
       </div>
     </aside>
@@ -109,18 +113,16 @@ onBeforeUnmount(() => {
           <small>{{ roleTitle }}</small>
           <b>{{ mobilePageTitle }}</b>
         </div>
-        <button class="mobile-theme-toggle" type="button" :aria-label="theme==='light'?'الوضع الداكن':'الوضع الفاتح'" @click="toggleTheme">{{ theme==='light' ? '◐' : '☀' }}</button>
+        <button class="mobile-theme-toggle" type="button" :aria-label="theme==='light'?'الوضع الداكن':'الوضع الفاتح'" @click="toggleTheme">{{ theme==='light' ? 'داكن' : 'فاتح' }}</button>
       </header>
 
       <main class="main"><div class="content-wrap"><slot /></div></main>
 
       <nav class="mobile-bottom-nav" aria-label="التنقل السريع">
         <NuxtLink v-for="n in mobilePrimary" :key="n.to" :to="n.to" :class="{active: isActive(n.path)}">
-          <span class="mobile-bottom-icon">{{n.icon}}</span>
-          <small>{{ n.label === 'رقم الإجراء الموحد' ? 'الإجراء' : n.label }}</small>
+          <small>{{ n.label === 'رقم الإجراء الموحد' ? 'الإجراء' : n.label === 'فحص سيرفر الأسيكودا' ? 'فحص السيرفر' : n.label }}</small>
         </NuxtLink>
         <button type="button" :class="{active: mobileMenuOpen}" @click="mobileMenuOpen = true">
-          <span class="mobile-bottom-icon more-icon">•••</span>
           <small>المزيد</small>
         </button>
       </nav>
@@ -147,24 +149,19 @@ onBeforeUnmount(() => {
 
         <nav class="mobile-drawer-nav">
           <NuxtLink v-for="n in nav" :key="n.to" :to="n.to" :class="{active: isActive(n.path)}">
-            <span class="drawer-nav-icon">{{n.icon}}</span>
             <span>{{n.label}}</span>
-            <span class="drawer-chevron">‹</span>
           </NuxtLink>
         </nav>
 
         <div class="mobile-drawer-tools">
           <button type="button" @click="toggleTheme">
-            <span class="drawer-tool-icon">{{ theme==='light' ? '◐' : '☀' }}</span>
             <span><b>{{ theme==='light' ? 'الوضع الداكن' : 'الوضع الفاتح' }}</b><small>المظهر الحالي: {{ theme==='light' ? 'فاتح' : 'داكن' }}</small></span>
           </button>
           <button v-if="push.state.value==='off'" type="button" :disabled="push.busy.value" @click="enablePush">
-            <span class="drawer-tool-icon">🔔</span>
             <span><b>تفعيل الإشعارات</b><small>لتصلك المعاملات الجديدة على الهاتف</small></span>
           </button>
           <div v-else-if="push.state.value==='ios-install'" class="push-hint">لتصلك الإشعارات على iPhone: اضغط زر المشاركة ثم "إضافة إلى الشاشة الرئيسية"، وافتح طريبيل من أيقونته.</div>
           <button type="button" @click="signOut">
-            <span class="drawer-tool-icon">⇥</span>
             <span><b>تسجيل الخروج</b><small v-if="tenant">{{ tenant.name }}</small></span>
           </button>
         </div>

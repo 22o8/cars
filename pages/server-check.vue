@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// فحص سيرفر الأسيكودا: من خادم النظام ومن جهاز المستخدم، مع شاشة تيرمنال متحركة.
+// فحص سيرفر الأسيكودا من جهاز المستخدم (السيرفر يعمل داخل العراق فقط)، مع شاشة تيرمنال متحركة.
 const TARGET = 'https://asy.mof.gov.iq/aw/'
 type Line = { t: string; cls?: string }
 const open = ref(false), phase = ref<'idle' | 'intro' | 'run' | 'done'>('idle')
@@ -25,14 +25,14 @@ async function browserProbe() {
   finally { clearTimeout(timer) }
 }
 
+// سيرفر الأسيكودا يعمل داخل العراق فقط، لذلك الفحص من جهاز المستخدم (محاولتان).
 const verdict = computed(() => {
-  if (!result.value || !browser.value) return null
-  const srv = result.value.best?.ok, dev = browser.value.ok
-  if (srv && dev) return { cls: result.value.verdict === 'slow' ? 'warn' : 'ok', title: result.value.verdict === 'slow' ? 'السيرفر يعمل لكنه بطيء' : 'سيرفر الأسيكودا يعمل', text: result.value.verdict === 'slow' ? 'الاستجابة بطيئة؛ قد تتأخر العمليات.' : 'الاتصال سليم من خادم النظام ومن جهازك.' }
-  if (!srv && dev) return { cls: 'warn', title: 'السيرفر يصل من جهازك', text: 'خادم النظام (خارج العراق) لم يصل إليه، لكنه يعمل من شبكتك. غالباً السيرفر يعمل ومحجوب عن الخارج.' }
-  if (srv && !dev) return { cls: 'warn', title: 'السيرفر يعمل لكن لا يصل من شبكتك', text: 'المشكلة غالباً في إنترنت جهازك أو الشبكة المحلية.' }
-  if (result.value.verdict === 'error') return { cls: 'bad', title: 'السيرفر يستجيب بخطأ داخلي', text: `رمز الحالة ${result.value.best.status}. السيرفر يعمل جزئياً وفيه مشكلة من جهتهم.` }
-  return { cls: 'bad', title: 'سيرفر الأسيكودا متوقف', text: result.value.best?.error?.text || 'لا يستجيب من خادم النظام ولا من جهازك.' }
+  const d = browser.value
+  if (!d) return null
+  if (d.ok && d.ms > 5000) return { cls: 'warn', title: 'السيرفر يعمل لكنه بطيء', text: `استجاب خلال ${(d.ms / 1000).toFixed(1)} ثانية. قد تتأخر العمليات في الأسيكودا.` }
+  if (d.ok) return { cls: 'ok', title: 'سيرفر الأسيكودا يعمل', text: `استجاب خلال ${d.ms} ملي ثانية من جهازك.` }
+  if (!navigator.onLine) return { cls: 'bad', title: 'جهازك غير متصل بالإنترنت', text: 'تحقق من اتصال الإنترنت ثم أعد الفحص.' }
+  return { cls: 'bad', title: 'سيرفر الأسيكودا متوقف', text: 'لم يستجب السيرفر خلال 12 ثانية في محاولتين. إذا كان الإنترنت يعمل فالسيرفر متوقف حالياً.' }
 })
 
 async function run() {
@@ -41,17 +41,13 @@ async function run() {
   if (!alive) return
   phase.value = 'run'
   await type('$ 22o8 check --target asy.mof.gov.iq/aw', 'cmd', 12)
-  const server = $fetch('/api/server-check', { cache: 'no-store' as any }).catch((e: any) => ({ verdict: 'down', best: { ok: false, status: 0, ms: 0, error: { text: e?.data?.statusMessage || 'تعذر تشغيل الفحص' } } }))
-  const device = browserProbe()
-  await type('› جاري الاتصال من خادم النظام…', 'dim')
-  await type('› جاري الاتصال من جهازك…', 'dim')
+  await type('› جاري الاتصال بسيرفر الأسيكودا من جهازك…', 'dim')
   const tick = setInterval(() => { progress.value = Math.min(92, progress.value + Math.random() * 9) }, 180)
-  const [s, d] = await Promise.all([server, device])
+  let d = await browserProbe()
+  if (!d.ok) { await type('› لم يستجب. محاولة ثانية…', 'dim'); d = await browserProbe() }
   clearInterval(tick); progress.value = 100
-  result.value = s; browser.value = d
-  const b: any = (s as any).best || {}
-  await type(b.ok ? `✓ خادم النظام: استجاب خلال ${b.ms} ملي ثانية (رمز ${b.status})` : `✗ خادم النظام: ${b.error?.text || `رمز ${b.status}`}`, b.ok ? 'ok' : 'bad')
-  await type(d.ok ? `✓ جهازك: السيرفر وصل خلال ${d.ms} ملي ثانية` : '✗ جهازك: لم يصل إلى السيرفر', d.ok ? 'ok' : 'bad')
+  browser.value = d; result.value = { checkedAt: new Date().toISOString() }
+  await type(d.ok ? `✓ السيرفر استجاب خلال ${d.ms} ملي ثانية` : '✗ السيرفر لم يستجب', d.ok ? 'ok' : 'bad')
   phase.value = 'done'
   history.value.unshift({ at: new Date(), title: verdict.value?.title, cls: verdict.value?.cls })
   history.value = history.value.slice(0, 5)
@@ -70,7 +66,7 @@ const art: string[] = [
     <header class="ops-header"><div><div class="eyebrow">أدوات</div><h1>فحص سيرفر الأسيكودا</h1><p>يفحص هل سيرفر الأسيكودا <span class="ltr-field">asy.mof.gov.iq</span> يعمل الآن.</p></div></header>
     <section class="card card-v2 check-start">
       <button class="check-btn" type="button" @click="run"><span>⚡</span><b>فحص</b></button>
-      <p>الفحص يتم من خادم النظام ومن جهازك معاً حتى تعرف أين المشكلة.</p>
+      <p>الفحص يتم من جهازك مباشرة، لأن سيرفر الأسيكودا يعمل داخل العراق فقط.</p>
       <div v-if="history.length" class="check-history"><div v-for="(h, i) in history" :key="i" :class="h.cls"><b>{{ h.title }}</b><small>{{ h.at.toLocaleTimeString('ar-IQ') }}</small></div></div>
     </section>
 

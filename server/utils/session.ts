@@ -1,6 +1,6 @@
 import type { H3Event } from 'h3'
 import { redisCommand } from './redis'
-import { ACCOUNT_KEYS, normalizeTenantCode, normalizeUsername } from './tenant'
+import { ACCOUNT_KEYS, PLATFORM_TENANT_ID, normalizeTenantCode, normalizeUsername } from './tenant'
 import { hashToken, newToken } from './password'
 import { getTenant, getUser, publicUser, type AccountUser, type TenantRecord } from './accounts'
 import type { PageKey } from '../../utils/permissions'
@@ -77,6 +77,8 @@ export async function requireSystemAdmin(event: H3Event) {
 }
 
 export function hasPage(user: AccountUser, page: PageKey) {
+  // حساب لوحة الإدارة لا يعمل على معاملات؛ يرى فحص السيرفر فقط من صفحات العمل.
+  if (user.tenantId === PLATFORM_TENANT_ID) return page === 'server_check'
   return user.role === 'system_admin' || user.role === 'tenant_admin' || user.pages.includes(page)
 }
 

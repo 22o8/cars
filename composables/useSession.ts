@@ -38,7 +38,9 @@ export function useSession() {
   const isOwner = computed(() => user.value?.role === 'system_admin')
   const isManager = computed(() => user.value?.role === 'system_admin' || user.value?.role === 'tenant_admin')
   const isAdmin = isManager
+  /** داخل حساب لوحة الإدارة المستقل (لا معاملات فيه). */
+  const isPlatform = computed(() => tenant.value?.id === 'platform')
   const canSee = (page: PageKey) => !!user.value && (isManager.value || user.value.pages.includes(page))
 
-  return { user, tenant, loaded, refresh, login, logout, isAdmin, isOwner, isManager, canSee, platform }
+  return { user, tenant, loaded, refresh, login, logout, isAdmin, isOwner, isManager, isPlatform, canSee, platform }
 }

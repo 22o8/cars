@@ -2,6 +2,8 @@
 // tenantId يأتي دائماً من الجلسة على الخادم، ولا يُقبل من جسم الطلب.
 
 export const DEFAULT_TENANT_ID = 'default'
+/** حساب لوحة الإدارة: شركة تخليص خاصة بلا بيانات، لمالك النظام فقط. */
+export const PLATFORM_TENANT_ID = 'platform'
 
 /** المفاتيح القديمة قبل v2 (بيانات شركة التخليص الافتراضية). لا تُحذف أثناء الترحيل. */
 export const LEGACY_KEYS = {

@@ -11,13 +11,25 @@ const mgrEdit = reactive<Record<string, { displayName: string; username: string;
 const newMgr = reactive<Record<string, { displayName: string; username: string; password: string; open: boolean }>>({})
 const newTenant = reactive({ name: '', code: '', displayName: '', username: '', password: '' })
 const q = ref('')
+const platformAccount = ref<{ code: string } | null>(null)
+const acct = reactive({ username: '22o8', code: '127001', displayName: 'مدير النظام', password: '', confirm: '', demoteSelf: true })
+const isPlatform = computed(() => useSession().isPlatform.value)
+const createAccount = () => run(async () => {
+  if (acct.password !== acct.confirm) throw { data: { statusMessage: 'كلمتا المرور غير متطابقتين' } }
+  const r: any = await $fetch('/api/admin/platform-account', { method: 'POST', body: { username: acct.username, code: acct.code, displayName: acct.displayName, password: acct.password, demoteSelf: acct.demoteSelf } })
+  acct.password = ''; acct.confirm = ''
+  if (r.demoted) { alert(`تم إنشاء حساب لوحة الإدارة.\nاسم المستخدم: ${r.username}\nالرمز التعريفي: ${r.tenantCode}\n\nحسابك الحالي صار مدير شركتك. سجّل الدخول بحساب لوحة الإدارة.`); window.location.assign('/login'); return }
+  await load(); notify('تم إنشاء حساب لوحة الإدارة')
+})
+const platformCode = ref('')
+const savePlatformCode = () => run(async () => { await $fetch('/api/admin/tenants/platform', { method: 'POST', body: { code: platformCode.value } }); await load(); notify('تم تغيير رمز لوحة الإدارة') })
 
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 2600) }
 function fail(e: any) { error.value = e?.data?.statusMessage || 'تعذر تنفيذ العملية'; setTimeout(() => error.value = '', 6000) }
 async function run(fn: () => Promise<any>) { busy.value = true; error.value = ''; try { await fn() } catch (e) { fail(e) } finally { busy.value = false } }
 async function load() {
   const r: any = await $fetch('/api/admin/overview', { cache: 'no-store' as any })
-  tenants.value = r.tenants; settings.value = r.settings
+  tenants.value = r.tenants; settings.value = r.settings; platformAccount.value = r.platformAccount; platformCode.value = r.platformAccount?.code || ''
   for (const t of r.tenants) {
     draft[t.id] = { name: t.name, code: t.code }
     newMgr[t.id] ||= { displayName: '', username: '', password: '', open: false }
@@ -55,6 +67,24 @@ const createTenant = () => run(async () => {
       <div class="ops-header-actions"><div class="search-field"><span>⌕</span><input v-model="q" placeholder="بحث باسم الشركة أو الرمز"></div></div></header>
     <div v-if="error" class="notice danger notice-v2">{{ error }}</div>
     <div class="ops-chips"><span>شركات التخليص <b>{{ totals.tenants }}</b></span><span>المدراء <b>{{ totals.managers }}</b></span><span>الموظفون <b>{{ totals.employees }}</b></span><span>المعاملات <b>{{ totals.tx }}</b></span></div>
+
+    <section v-if="!platformAccount" class="card card-v2">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">خطوة واحدة</span><h2>إنشاء حساب لوحة الإدارة المستقل</h2></div></div>
+      <p class="arch-note">حساب خاص بلوحة الإدارة فقط، منفصل عن حساب شركتك. تدخل به بنفس صفحة الدخول: اسم المستخدم، كلمة المرور، والرمز التعريفي.</p>
+      <form class="admin-grid" @submit.prevent="createAccount">
+        <div class="field"><label>اسم المستخدم</label><input v-model="acct.username" class="input ltr-field" autocapitalize="off"></div>
+        <div class="field"><label>الرمز التعريفي</label><input v-model="acct.code" class="input ltr-field code-input"></div>
+        <div class="field"><label>الاسم الظاهر</label><input v-model="acct.displayName" class="input"></div>
+        <div class="field"><label>كلمة المرور <span>8+</span></label><input v-model="acct.password" class="input ltr-field" type="password" autocomplete="new-password"></div>
+        <div class="field"><label>تأكيد كلمة المرور</label><input v-model="acct.confirm" class="input ltr-field" type="password" autocomplete="new-password"></div>
+        <label class="field plat-check"><span><input v-model="acct.demoteSelf" type="checkbox"> تحويل حسابي الحالي إلى مدير شركتي (لوحة الإدارة تبقى في الحساب الجديد فقط)</span></label>
+        <div class="full"><button class="btn primary" :disabled="busy || acct.password.length < 8 || !acct.username || !acct.code">إنشاء الحساب</button></div>
+      </form>
+    </section>
+    <section v-else-if="isPlatform" class="card card-v2 plat-settings">
+      <div><b>حساب لوحة الإدارة</b><small>الرمز التعريفي للدخول</small></div>
+      <div class="plat-actions"><input v-model="platformCode" class="input compact ltr-field code-input" style="width:140px"><button class="btn primary mini" :disabled="busy || platformCode === platformAccount.code" @click="savePlatformCode">حفظ</button></div>
+    </section>
 
     <section class="card card-v2 plat-settings">
       <div><b>صفحة رقم الإجراء الموحد</b><small>{{ settings.unifiedMaintenance ? 'تحت الصيانة: مخفية عن الجميع ويظهر لمن يفتحها "تحت الصيانة"' : 'تعمل وتظهر لمن لديه صلاحيتها' }}</small></div>
