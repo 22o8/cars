@@ -9,7 +9,8 @@ export default defineEventHandler(async (event) => {
   const { tenant } = await requireManager(event)
   const body = await readBody(event)
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.day || '')) ? String(body.day) : baghdadDay()
-  const [state, items] = await Promise.all([getSharedState(event, tenant.id), getFeeItems(event, tenant.id)])
+  const items = await getFeeItems(event, tenant.id)
+  const state = await getSharedState(event, tenant.id)
   const optional = new Set(items.filter(i => i.mode === 'optional').map(i => i.id))
   let changed = 0
   for (const t of state.transactions) {

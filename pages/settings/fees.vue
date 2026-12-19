@@ -44,8 +44,7 @@ async function recalcToday() {
       </article>
       <div v-if="!list.length" class="card empty-state"><b>لا توجد بنود</b><span>أضف بنداً مثل "رسم المعاملة 65,000".</span></div>
     </section>
-    <p class="fee-note">مثال التصدير: "رسم السيارة" 60,000 لكل سيارة، و"رسم الشركة اليومي" 5,500 مرة واحدة لكل شركة باليوم؛ فثلاث سيارات لنفس الشركة = 180,000 + 5,500 = 185,500.</p>
-    <p class="fee-note">تغيير الأسعار يسري على المعاملات الجديدة فقط. لتطبيقه على معاملات اليوم المسجلة: <button class="btn mini" :disabled="busy" @click="recalcToday">إعادة حساب رسوم معاملات اليوم</button></p>
+    <p class="fee-note"><button class="btn mini" :disabled="busy" @click="recalcToday">إعادة حساب رسوم معاملات اليوم</button></p>
     <div v-if="toast" class="toast">{{ toast }}</div>
   </section>
 </template>

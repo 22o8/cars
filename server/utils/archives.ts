@@ -86,7 +86,8 @@ export async function buildDailyArchive(event: H3Event, tenantId: string, day: s
     const existing = (await listDailyArchives(event, tenantId)).find(a => a.auto && a.day === day)
     if (existing) return existing
   }
-  const [state, feeItems, tenant] = await Promise.all([getSharedState(event, tenantId), getFeeItems(event, tenantId), getTenant(event, tenantId)])
+  const feeItems = await getFeeItems(event, tenantId)
+  const [state, tenant] = await Promise.all([getSharedState(event, tenantId), getTenant(event, tenantId)])
   const list = transactionsOfDay(state.transactions, day)
   const p = await buildPair(event, tenantId, tenant?.name || '', list, feeItems, `أرشيف يوم ${day}`, `archive_${day}`, DAILY_TTL, archiveByLine(auto ? null : user))
   const time = baghdadTimeShort()
@@ -105,7 +106,8 @@ const baghdadTimeShort = () => new Date(Date.now() + 3 * 3600_000).toISOString()
 /** تصدير المعاملات: ملفات مستقلة لكل يوم (المعاملات + أرشيف التفريغ إن وُجد)، فلا تختلط معاملات تاريخين.
  * الملفات مؤقتة (يوم واحد) للتنزيل. الحد 31 يوماً في الطلب الواحد. */
 export async function buildExportByDay(event: H3Event, tenantId: string, from = '', to = '', user?: { role?: string; name?: string } | null) {
-  const [state, feeItems, tenant] = await Promise.all([getSharedState(event, tenantId), getFeeItems(event, tenantId), getTenant(event, tenantId)])
+  const feeItems = await getFeeItems(event, tenantId)
+  const [state, tenant] = await Promise.all([getSharedState(event, tenantId), getTenant(event, tenantId)])
   const byDay = new Map<string, any[]>()
   for (const t of state.transactions) {
     const d = baghdadDay(t.createdAt)

@@ -172,3 +172,16 @@ test('same document attached to two transactions appears once; long text wraps i
   const pdf = await PDFDocument.load((await readCloudFile(ev(), 'default', a.txFileId)).bytes)
   assert.equal(pdf.getPageCount(), 3, 'summary + the 2 pages once, not twice')
 })
+
+test('existing 65,500 export setting migrates once to 60,000 per car + 5,500 per company; recorded transactions updated', async () => {
+  const { redisCommand } = await jiti.import('../server/utils/redis.ts')
+  await redisCommand(ev(), ['SET', 'tarabil:t:default:settings:fees', JSON.stringify([{ id: 'export_fee', name: 'رسم معاملة التصدير', amount: 65500, direction: 'export', mode: 'always', enabled: true }])])
+  for (const id of ['m1', 'm2']) await syncTx(CLERK({ body: { id, serial: id, createdAt: new Date().toISOString(), companyName: 'شركة مراعي الرافدين', direction: 'export', fees: [{ id: 'export_fee', name: 'رسم معاملة التصدير', amount: 65500 }] } }))
+  const items = (await feesGet(BOSS())).items
+  assert.deepEqual(items.map(i => [i.amount, i.mode]), [[60000, 'always'], [5500, 'per_company']])
+  const a = (await build(BOSS({ body: { day: today } }))).archive
+  assert.equal(a.total, 125500)
+  // لا يُرحّل مرة ثانية بعد أن يحذف المدير البند
+  await feesPost(BOSS({ body: { items: [{ ...items[0], amount: 65500 }] } }))
+  assert.equal((await feesGet(BOSS())).items.length, 1)
+})

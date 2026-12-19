@@ -7,9 +7,11 @@ export type FeeMode = 'always' | 'optional' | 'per_company'
 export interface FeeItem { id: string; name: string; amount: number; direction: FeeDirection; mode: FeeMode; enabled: boolean }
 export interface TxFee { id: string; name: string; amount: number; perCompany?: boolean; shared?: boolean }
 
+export const COMPANY_DAILY_FEE = 5500
+
 export const DEFAULT_FEE_ITEMS: FeeItem[] = [
-  { id: 'export_fee', name: 'رسم السيارة (تصدير)', amount: 60000, direction: 'export', mode: 'always', enabled: true },
-  { id: 'export_company_fee', name: 'رسم الشركة اليومي (تصدير)', amount: 5500, direction: 'export', mode: 'per_company', enabled: true }
+  { id: 'export_fee', name: 'رسم معاملة التصدير', amount: 60000, direction: 'export', mode: 'always', enabled: true },
+  { id: 'export_company_fee', name: 'رسم الشركة اليومي', amount: COMPANY_DAILY_FEE, direction: 'export', mode: 'per_company', enabled: true }
 ]
 
 export function feeAppliesTo(item: FeeItem, direction: 'import' | 'export') {
