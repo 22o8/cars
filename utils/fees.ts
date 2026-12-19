@@ -29,6 +29,16 @@ export function feesTotal(fees: TxFee[] | undefined) {
   return (fees || []).reduce((s, f) => s + (f.shared ? 0 : Number(f.amount) || 0), 0)
 }
 
+/** للعرض: رسم الشركة اليومي لا يظهر كبند مستقل؛ يُضاف مبلغه إلى أول بند عادي في المعاملة التي دُفع فيها،
+ *  ويختفي من بقية معاملات الشركة. المجموع لا يتغير. */
+export function displayFees(fees: TxFee[] | undefined): TxFee[] {
+  const list = fees || []
+  const extra = list.filter(f => f.perCompany && !f.shared).reduce((s, f) => s + (Number(f.amount) || 0), 0)
+  const shown = list.filter(f => !f.perCompany).map(f => ({ ...f }))
+  if (extra) { if (shown[0]) shown[0].amount = (Number(shown[0].amount) || 0) + extra; else shown.push({ id: 'company_fee', name: 'الرسوم', amount: extra }) }
+  return shown
+}
+
 const dayOf = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
 const normName = (s: string) => String(s || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
 /** مفتاح الشركة في يوم بغداد: كل سيارات نفس الشركة في نفس اليوم مجموعة واحدة. */

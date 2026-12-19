@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // مركز الأرشيف v2: رسوم اليوم، الأرشيف اليومي التلقائي، تصدير PDF كامل، وتصفية الأرشيف.
 import type { Transaction } from '~/types'
-import { applyCompanyFees, feesTotal, formatIQD, type TxFee } from '~/utils/fees'
+import { applyCompanyFees, displayFees, feesTotal, formatIQD, type TxFee } from '~/utils/fees'
 import { directionLabel } from '~/utils/stages'
 
 const { transactions, refreshCloud } = useTransactions()
@@ -23,7 +23,7 @@ function txFees(t: Transaction): TxFee[] { return effective.value.get(t) || rawF
 const todayTotal = computed(() => todayList.value.reduce((s, t) => s + feesTotal(txFees(t)), 0))
 const todayBreakdown = computed(() => {
   const m = new Map<string, { name: string; count: number; sum: number }>()
-  for (const t of todayList.value) for (const f of txFees(t)) { if (f.shared) continue; const e = m.get(f.name) || { name: f.name, count: 0, sum: 0 }; e.count++; e.sum += f.amount; m.set(f.name, e) }
+  for (const t of todayList.value) for (const f of displayFees(txFees(t))) { const e = m.get(f.name) || { name: f.name, count: 0, sum: 0 }; e.count++; e.sum += f.amount; m.set(f.name, e) }
   return [...m.values()]
 })
 
