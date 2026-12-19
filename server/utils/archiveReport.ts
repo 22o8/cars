@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
+import { createHash } from 'node:crypto'
 import { visualRuns } from './arabicText'
 import { readCloudFile } from './cloudFileStore'
 import { computeFees, feesTotal, type FeeItem, type TxFee } from '../../utils/fees'
@@ -75,6 +76,25 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
       x += safeWidth(f, r.text, size)
     }
   }
+  /** تقسيم النص إلى أسطر تناسب العرض (بلا قصّ). الكلمة الطويلة جداً تُقسم على حروفها. */
+  function wrap(s: unknown, size: number, f: PDFFont, maxWidth: number): string[] {
+    const fits = (t: string) => runsWidth(visualRuns(t), size, f) <= maxWidth
+    const out: string[] = []
+    let line = ''
+    for (let word of String(s ?? '').trim().split(/\s+/).filter(Boolean)) {
+      const tryLine = line ? line + ' ' + word : word
+      if (fits(tryLine)) { line = tryLine; continue }
+      if (line) { out.push(line); line = '' }
+      while (!fits(word) && word.length > 1) {
+        let n = word.length - 1
+        while (n > 1 && !fits(word.slice(0, n))) n--
+        out.push(word.slice(0, n)); word = word.slice(n)
+      }
+      line = word
+    }
+    if (line || !out.length) out.push(line)
+    return out
+  }
   const R = A4[0] - M, W = A4[0] - 2 * M
 
   // ---- الغلاف والملخص ----
@@ -129,15 +149,21 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   }
   text('المعاملات', R, y, 12, bold); y -= 20
   header()
+  const LH = 11
   feeRows.forEach((r, i) => {
-    if (y < M + 30) { newPage(); header() }
     const t = r.t
     const base = [String(i + 1), t.serial || '', baghdadDay(t.createdAt), t.companyName || '', t.driverName || '', t.vehicleNumber || '', t.goods || '', dirLabel(t.direction)]
     const vals = withFees ? [...base, iqd(feesTotal(r.fees))] : [...base, String(docsOf(t).length)]
+    // كل خلية تنزل لسطر جديد إذا طال النص، والصف يتسع لأطول خلية.
+    const cells = vals.map((v, k) => wrap(v, 8, k === 1 ? bold : font, W * cols[k]![1] - 6))
+    const lines = Math.max(...cells.map(c => c.length))
+    const rowH = (lines - 1) * LH + 16
+    if (y - rowH < M + 24) { newPage(); header() }
     let xr = R - 3
-    vals.forEach((v, k) => { const w = cols[k]![1]; text(v, xr, y, 8, k === 1 ? bold : font, INK, W * w - 4); xr -= W * w })
-    page.drawLine({ start: { x: M, y: y - 5 }, end: { x: R, y: y - 5 }, thickness: 0.3, color: LINE })
-    y -= 16
+    cells.forEach((c, k) => { const w = cols[k]![1]; c.forEach((ln, li) => text(ln, xr, y - li * LH, 8, k === 1 ? bold : font, INK, W * w - 4)); xr -= W * w })
+    const bottom = y - (lines - 1) * LH - 5
+    page.drawLine({ start: { x: M, y: bottom }, end: { x: R, y: bottom }, thickness: 0.3, color: LINE })
+    y -= rowH
   })
   if (withFees) {
     if (y < M + 30) newPage()
@@ -148,6 +174,7 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
 
   // ---- المستندات ----
   let included = 0, skipped = 0, usedBytes = 0
+  const seenIds = new Set<string>(), seenHashes = new Set<string>()
   const cap = o.maxAttachmentBytes ?? 35 * 1024 * 1024
   if (o.includeAttachments) {
     for (const { t, fees } of feeRows) {
@@ -179,9 +206,15 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   }
   async function addDocs(t: any, docs: any[]) {
       for (const a of docs) {
+        // نفس الملف (بنفس المحتوى) لا يُكرر في الأرشيف حتى لو أُرفق بأكثر من معاملة.
+        if (seenIds.has(a.id)) continue
+        seenIds.add(a.id)
         if (usedBytes >= cap) { skipped++; continue }
         const file = await readCloudFile(event, o.tenantId, a.id).catch(() => null)
         if (!file) { skipped++; continue }
+        const hash = createHash('sha256').update(file.bytes).digest('hex')
+        if (seenHashes.has(hash)) continue
+        seenHashes.add(hash)
         if (usedBytes + file.bytes.length > cap) { skipped++; continue }
         try {
           if (file.mime === 'application/pdf' || /\.pdf$/i.test(a.name || '')) {

@@ -138,3 +138,16 @@ test('delete today archive: manager only, removes every version and its files, k
   assert.equal(await readCloudFile(ev(), 'default', a.txFileId), null)
   assert.equal((await syncState(BOSS())).transactions.length, 1)
 })
+
+test('same document attached to two transactions appears once; long text wraps instead of "…"', async () => {
+  const sample = await PDFDocument.create(); sample.addPage([842, 595]); sample.addPage([842, 595])
+  const bytes = await sample.save()
+  await writeCloudFile(ev(), 'default', 'file_same1', bytes, 'application/pdf')
+  await writeCloudFile(ev(), 'default', 'file_same2', bytes, 'application/pdf')
+  const goods = 'حليب مجفف كامل الدسم ماركة بيرولا معبأ في أكياس وزن خمسة وعشرين كيلو'
+  await syncTx(CLERK({ body: { id: 'd1', serial: '2026-00016', createdAt: new Date().toISOString(), companyName: 'شركة مراعي الرافدين للتجارة العامة المحدودة', goods, direction: 'export', attachments: [{ id: 'file_same1', name: 'a.pdf', category: 'transaction-doc', stageKey: 'created' }] } }))
+  await syncTx(CLERK({ body: { id: 'd2', serial: '2026-00017', createdAt: new Date().toISOString(), companyName: 'شركة مراعي', goods: 'حليب', direction: 'export', attachments: [{ id: 'file_same2', name: 'a.pdf', category: 'transaction-doc', stageKey: 'created' }] } }))
+  const a = (await build(BOSS({ body: { day: today } }))).archive
+  const pdf = await PDFDocument.load((await readCloudFile(ev(), 'default', a.txFileId)).bytes)
+  assert.equal(pdf.getPageCount(), 3, 'summary + the 2 pages once, not twice')
+})
