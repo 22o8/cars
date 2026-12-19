@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { stageLabel, directionLabel } from '~/utils/stages'
 import { feesTotal, formatIQD } from '~/utils/fees'
+import { UNLOADING_STAGE_KEYS } from '~/composables/useUnloading'
 const route=useRoute()
 const { transactions, update, setStage, currentStage, canComplete, archiveGrandTotal, persist, reportProblem, resolveProblem }=useTransactions()
 const { currentUser, can }=useAuth(); const { saveFile, openFile, downloadFile, mergeToPdf }=useFileStore()
@@ -10,7 +11,10 @@ const selKey=ref('')
 const current=computed(()=>tx.value?(tx.value.stages.find(s=>s.key===selKey.value)||currentStage(tx.value)):null)
 const doneStages=computed(()=>tx.value?tx.value.stages.filter(s=>s.status==='done').length:0)
 const progressPct=computed(()=>tx.value?Math.round(doneStages.value/Math.max(tx.value.stages.length,1)*100):0)
-const DOC_CATS=['transaction-doc','stage-scan','archive-scan']
+const DOC_CATS=['transaction-doc','stage-scan','archive-scan','unloading-photo']
+const unloading=useUnloading(); const unloadBusy=ref(false)
+const isUnloadStage=computed(()=>!!current.value&&UNLOADING_STAGE_KEYS.includes(current.value.key))
+async function uploadUnloading(e:Event){if(!tx.value)return;const input=e.target as HTMLInputElement;const files=Array.from(input.files||[]);input.value='';if(!files.length)return;unloadBusy.value=true;try{const n=await unloading.upload(tx.value,files);notify(`تم رفع ${n} صورة تفريغ`)}catch(err:any){alert(err?.message||'تعذر الرفع')}finally{unloadBusy.value=false}}
 const fileCount=computed(()=>tx.value?tx.value.attachments.filter(a=>DOC_CATS.includes(a.category)).length:0)
 function notify(s:string){toast.value=s;setTimeout(()=>toast.value='',2200)}
 function allowed(){return !!current.value && can(['admin'])}
@@ -107,6 +111,11 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
         <div class="task-callout"><b>{{current?.label}}</b><p>أكمل عمل القسم وارفع الأوراق المطلوبة إن وجدت، ثم سلّم المعاملة للمرحلة التالية.</p></div>
       </template>
 
+      <div v-if="isUnloadStage" class="unload-zone">
+        <div class="unload-head"><div><b>صور محتويات المعاملة</b><small>اختياري: صوّر محتويات المعاملة أثناء التفريغ حتى تُؤرشف في ملف "أرشيف التفريغ".</small></div>
+          <div class="right-actions"><label class="btn primary mini" :class="{disabled:unloadBusy}">الكاميرا<input type="file" accept="image/*" capture="environment" multiple hidden :disabled="unloadBusy" @change="uploadUnloading"></label><label class="btn mini" :class="{disabled:unloadBusy}">رفع صور أو PDF<input type="file" accept="image/*,application/pdf" multiple hidden :disabled="unloadBusy" @change="uploadUnloading"></label></div></div>
+        <div class="row-files"><button v-for="a in unloading.photos(tx)" :key="a.id" type="button" class="file-chip" @click="openFile(a.id)">{{a.mime==='application/pdf'?'PDF':'صورة'}} · {{a.name}}<span @click.stop="unloading.remove(tx,a.id)">×</span></button><span v-if="!unloading.photos(tx).length" class="arch-note">لم تُرفع صور بعد.</span><span v-if="unloadBusy" class="arch-note">جاري الرفع…</span></div>
+      </div>
       <div v-if="current?.status==='blocked'" class="notice danger notice-v2">⚠ المعاملة متوقفة بسبب مشكلة: {{current.note || 'بدون ملاحظة'}}</div>
       <div v-if="current?.status==='done'" class="task-callout success"><b>أُنجزت</b><p>{{current.completedBy}} · {{current.completedAt ? new Date(current.completedAt).toLocaleString('ar-IQ') : ''}}<template v-if="current.note"> · {{current.note}}</template></p></div>
       <div v-if="current" class="field stage-note"><label>ملاحظة <span>{{current.status==='pending' ? 'اختيارية للإنجاز، مطلوبة عند وجود مشكلة' : 'اختيارية'}}</span></label><textarea v-model="note" class="input" rows="3" placeholder="مثلاً: تم طلب الكتاب، أو سبب المشكلة"></textarea></div>

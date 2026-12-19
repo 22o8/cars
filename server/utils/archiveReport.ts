@@ -34,8 +34,11 @@ export function txFees(tx: any, items: FeeItem[]): TxFee[] {
   return computeFees(items, tx?.direction === 'export' ? 'export' : 'import')
 }
 
-/** transactions: بيانات المعاملات ومستنداتها بدون أي مبالغ. fees: ملف الرسوم وحده بدون مستندات. */
-export type ArchiveMode = 'transactions' | 'fees'
+/** full: المعاملات والرسوم ومستندات كل معاملة (عدا صور التفريغ).
+ *  unloading: أرشيف التفريغ: صور محتويات كل معاملة التي رفعها المخلّص في مرحلة التفريغ. */
+export type ArchiveMode = 'full' | 'unloading'
+export const UNLOADING_CATEGORY = 'unloading-photo'
+const isUnloading = (a: any) => a?.category === UNLOADING_CATEGORY
 export interface ArchiveOptions { mode: ArchiveMode; title: string; subtitle?: string; tenantName: string; transactions: any[]; feeItems: FeeItem[]; includeAttachments: boolean; maxAttachmentBytes?: number; tenantId: string }
 export interface ArchiveResult { bytes: Uint8Array; count: number; total: number; attachmentsIncluded: number; attachmentsSkipped: number }
 
@@ -80,9 +83,10 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   text(o.title, R - 14, y - 30, 18, bold, rgb(1, 1, 1), W - 28)
   text(`${o.tenantName}${o.subtitle ? ' · ' + o.subtitle : ''} · أُنشئ ${baghdadTime(new Date().toISOString())}`, R - 14, y - 52, 9, font, rgb(0.85, 0.96, 0.94), W - 28)
   y -= 92
-  const feesMode = o.mode === 'fees'
-  const docCount = txs.reduce((s, t) => s + (t.attachments || []).filter((a: any) => a?.id && a.category !== 'merged').length, 0)
-  const boxes: [string, string][] = [['عدد المعاملات', String(txs.length)], ['تصدير', String(txs.filter(t => t.direction === 'export').length)], ['استيراد', String(txs.filter(t => t.direction !== 'export').length)], feesMode ? ['مجموع الرسوم', iqd(total)] : ['المستندات', String(docCount)]]
+  const withFees = o.mode === 'full'
+  const docsOf = (t: any) => (t.attachments || []).filter((a: any) => a?.id && a.category !== 'merged' && (withFees ? !isUnloading(a) : isUnloading(a)))
+  const photoCount = txs.reduce((s, t) => s + docsOf(t).length, 0)
+  const boxes: [string, string][] = [['عدد المعاملات', String(txs.length)], ['تصدير', String(txs.filter(t => t.direction === 'export').length)], ['استيراد', String(txs.filter(t => t.direction !== 'export').length)], withFees ? ['مجموع الرسوم', iqd(total)] : ['صور التفريغ', String(photoCount)]]
   const bw = (W - 3 * 8) / 4
   boxes.forEach(([label, value], i) => {
     const xr = R - i * (bw + 8)
@@ -92,8 +96,8 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   })
   y -= 64
 
-  // تفصيل الرسوم حسب البند (ملف الرسوم فقط)
-  if (feesMode) {
+  // تفصيل الرسوم حسب البند
+  if (withFees) {
   const byItem = new Map<string, { name: string; count: number; sum: number }>()
   for (const r of feeRows) for (const f of r.fees) {
     const k = f.name; const e = byItem.get(k) || { name: f.name, count: 0, sum: 0 }
@@ -112,9 +116,9 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   }
 
   // ---- جدول المعاملات ----
-  const cols: [string, number][] = feesMode
-    ? [['#', 0.04], ['التسلسل', 0.11], ['التاريخ', 0.1], ['الشركة المرسلة', 0.19], ['السائق', 0.13], ['رقم السيارة', 0.1], ['النوع', 0.06], ['بنود الرسوم', 0.17], ['المجموع', 0.1]]
-    : [['#', 0.04], ['التسلسل', 0.11], ['التاريخ', 0.1], ['الشركة المرسلة', 0.22], ['السائق', 0.15], ['رقم السيارة', 0.12], ['البضاعة', 0.19], ['النوع', 0.07]]
+  const cols: [string, number][] = withFees
+    ? [['#', 0.04], ['التسلسل', 0.11], ['التاريخ', 0.1], ['الشركة المرسلة', 0.2], ['السائق', 0.14], ['رقم السيارة', 0.11], ['البضاعة', 0.14], ['النوع', 0.06], ['الرسوم', 0.1]]
+    : [['#', 0.04], ['التسلسل', 0.11], ['التاريخ', 0.1], ['الشركة المرسلة', 0.22], ['السائق', 0.15], ['رقم السيارة', 0.12], ['البضاعة', 0.16], ['النوع', 0.06], ['الصور', 0.04]]
   const header = () => {
     page.drawRectangle({ x: M, y: y - 6, width: W, height: 18, color: SOFT })
     let xr = R - 3
@@ -126,15 +130,14 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   feeRows.forEach((r, i) => {
     if (y < M + 30) { newPage(); header() }
     const t = r.t
-    const vals = feesMode
-      ? [String(i + 1), t.serial || '', baghdadDay(t.createdAt), t.companyName || '', t.driverName || '', t.vehicleNumber || '', dirLabel(t.direction), r.fees.map(f => f.name).join(' + ') || '—', iqd(feesTotal(r.fees))]
-      : [String(i + 1), t.serial || '', baghdadDay(t.createdAt), t.companyName || '', t.driverName || '', t.vehicleNumber || '', t.goods || '', dirLabel(t.direction)]
+    const base = [String(i + 1), t.serial || '', baghdadDay(t.createdAt), t.companyName || '', t.driverName || '', t.vehicleNumber || '', t.goods || '', dirLabel(t.direction)]
+    const vals = withFees ? [...base, iqd(feesTotal(r.fees))] : [...base, String(docsOf(t).length)]
     let xr = R - 3
     vals.forEach((v, k) => { const w = cols[k]![1]; text(v, xr, y, 8, k === 1 ? bold : font, INK, W * w - 4); xr -= W * w })
     page.drawLine({ start: { x: M, y: y - 5 }, end: { x: R, y: y - 5 }, thickness: 0.3, color: LINE })
     y -= 16
   })
-  if (feesMode) {
+  if (withFees) {
     if (y < M + 30) newPage()
     page.drawRectangle({ x: M, y: y - 8, width: W, height: 22, color: SOFT })
     text('المجموع', R - 3, y, 9.5, bold); text(iqd(total), M + W * 0.1 - 2, y, 9.5, bold, INK, W * 0.1)
@@ -144,22 +147,25 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   // ---- المستندات ----
   let included = 0, skipped = 0, usedBytes = 0
   const cap = o.maxAttachmentBytes ?? 35 * 1024 * 1024
-  if (o.includeAttachments && !feesMode) {
+  if (o.includeAttachments) {
     for (const { t, fees } of feeRows) {
-      const docs = (t.attachments || []).filter((a: any) => a?.id && a.category !== 'merged')
+      const docs = docsOf(t)
       if (!docs.length) continue
       // صفحة تعريف المعاملة
       newPage()
       page.drawRectangle({ x: M, y: y - 40, width: W, height: 40, color: SOFT, borderColor: LINE, borderWidth: 0.6 })
-      text(`مستندات المعاملة ${t.serial || ''}`, R - 12, y - 18, 13, bold, BRAND, W - 24)
+      text(withFees ? `مستندات المعاملة ${t.serial || ''}` : `صور تفريغ المعاملة ${t.serial || ''}`, R - 12, y - 18, 13, bold, BRAND, W - 24)
       text(`${dirLabel(t.direction)} · ${baghdadTime(t.createdAt)}`, R - 12, y - 33, 8.5, font, MUTED, W - 24)
       y -= 62
       const info: [string, string][] = [['الشركة المرسلة', t.companyName], ['السائق', t.driverName], ['رقم السيارة', t.vehicleNumber], ['البضاعة', t.goods], ['رقم الإجراء الموحد', t.unifiedProcedureNo], ['رقم البيان', t.declarationNo]]
       for (const [k, v] of info) { if (!v) continue; text(k, R, y, 9, font, MUTED, 120); text(v, R - 130, y, 10, bold, INK, W - 130); y -= 18 }
       y -= 6
-      void fees
-      y -= 10
-      text(`عدد المستندات: ${docs.length}`, R, y, 9, font, MUTED); y -= 14
+      if (withFees) {
+        y -= 6
+        for (const f of fees) { text(f.name, R, y, 9, font, MUTED, 220); text(iqd(f.amount), R - 230, y, 10, font, INK, 150); y -= 16 }
+        text('مجموع رسوم المعاملة', R, y, 9.5, bold, INK, 220); text(iqd(feesTotal(fees)), R - 230, y, 10.5, bold, BRAND, 150); y -= 26
+      } else y -= 10
+      text(withFees ? `عدد المستندات: ${docs.length}` : `عدد صور التفريغ: ${docs.length}`, R, y, 9, font, MUTED); y -= 14
 
       for (const a of docs) {
         if (usedBytes >= cap) { skipped++; continue }

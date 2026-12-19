@@ -29,7 +29,7 @@ function fail(e: any) { error.value = e?.data?.statusMessage || 'تعذرت ال
 async function loadArchives() { try { archives.value = ((await $fetch('/api/archive/days', { cache: 'no-store' as any })) as any).archives } catch {} }
 onMounted(() => { void fees.load(); void loadArchives() })
 
-// الحفظ ينشئ نسخة جديدة في السحابة وينزّل ملفيها مباشرة: المعاملات والرسوم.
+// الحفظ ينشئ نسخة جديدة في السحابة وينزّل ملفاتها مباشرة: المعاملات (مع الرسوم) وأرشيف التفريغ إن وُجد.
 async function buildToday() {
   busy.value = 'today'
   try {
@@ -44,7 +44,7 @@ async function dl(fileId: string, name: string) {
   busy.value = fileId
   try { await downloadFile(fileId, name) } catch (e) { fail(e) } finally { busy.value = '' }
 }
-async function downloadPair(a: any) { await dl(a.txFileId, a.txName); if (a.feesFileId) await dl(a.feesFileId, a.feesName) }
+async function downloadPair(a: any) { await dl(a.txFileId, a.txName); if (a.unloadFileId) await dl(a.unloadFileId, a.unloadName); else if (a.feesFileId) await dl(a.feesFileId, a.feesName) }
 const archiveDays = computed(() => {
   const m = new Map<string, any[]>()
   for (const a of archives.value) { if (!m.has(a.day)) m.set(a.day, []); m.get(a.day)!.push(a) }
@@ -59,7 +59,7 @@ async function exportAll() {
     exported.value = r.export.files
     if (!r.export.files.length) notify('لا توجد معاملات في هذه الفترة')
     else if (r.export.files.length === 1) await downloadPair(r.export.files[0])
-    else notify(`تم تجهيز ملفات ${r.export.files.length} أيام: لكل يوم ملف معاملات وملف رسوم. نزّلها من القائمة.`)
+    else notify(`تم تجهيز ملفات ${r.export.files.length} أيام، لكل يوم ملفاته. نزّلها من القائمة.`)
   } catch (e) { fail(e) } finally { busy.value = '' }
 }
 async function downloadAllExports() {
@@ -101,15 +101,16 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">يُحفظ تلقائياً كل 24 ساعة</span><h2>الأرشيف في السحابة</h2></div></div>
-      <p class="arch-note">كل حفظ نسخة مستقلة فيها ملفان: ملف المعاملات (البيانات والمستندات) وملف الرسوم. يمكنك الحفظ أكثر من مرة في اليوم، ويُحفظ تلقائياً منتصف الليل. كل النسخ تُحذف نهائياً بعد 10 أيام؛ نزّلها على جهازك.</p>
+      <p class="arch-note">كل حفظ نسخة مستقلة: ملف المعاملات (الأسماء والرسوم والمستندات مرتبة بالتسلسل)، وملف أرشيف التفريغ إذا رُفعت صور في مرحلة التفريغ. يمكنك الحفظ أكثر من مرة في اليوم، ويُحفظ تلقائياً منتصف الليل. كل النسخ تُحذف نهائياً بعد 10 أيام؛ نزّلها على جهازك.</p>
       <div class="arch-days">
         <section v-for="g in archiveDays" :key="g.day" class="arch-day-group">
           <b class="arch-day-title">{{ g.day }}</b>
           <div v-for="a in g.list" :key="a.id" class="arch-day">
-            <div><b>{{ timeOf(a.createdAt) }} <span v-if="a.auto" class="pill">تلقائي</span></b><small>{{ a.count }} معاملة · {{ formatIQD(a.total) }} · {{ size(a.txSize + a.feesSize) }}{{ a.attachmentsSkipped ? ` · ${a.attachmentsSkipped} مستند غير مضمّن` : '' }}</small></div>
+            <div><b>{{ timeOf(a.createdAt) }} <span v-if="a.auto" class="pill">تلقائي</span></b><small>{{ a.count }} معاملة · {{ formatIQD(a.total) }} · {{ size(a.txSize + (a.unloadSize || a.feesSize || 0)) }}{{ a.unloadCount ? ` · صور تفريغ ${a.unloadCount} معاملة` : '' }}{{ a.attachmentsSkipped ? ` · ${a.attachmentsSkipped} مستند غير مضمّن` : '' }}</small></div>
             <div class="right-actions">
               <button class="btn primary mini" :disabled="!!busy" @click="dl(a.txFileId, a.txName)">{{ busy === a.txFileId ? 'جاري التنزيل…' : 'ملف المعاملات' }}</button>
-              <button v-if="a.feesFileId" class="btn mini" :disabled="!!busy" @click="dl(a.feesFileId, a.feesName)">{{ busy === a.feesFileId ? 'جاري التنزيل…' : 'ملف الرسوم' }}</button>
+              <button v-if="a.unloadFileId" class="btn mini" :disabled="!!busy" @click="dl(a.unloadFileId, a.unloadName)">{{ busy === a.unloadFileId ? 'جاري التنزيل…' : 'أرشيف التفريغ' }}</button>
+              <button v-else-if="a.feesFileId" class="btn mini" :disabled="!!busy" @click="dl(a.feesFileId, a.feesName)">{{ busy === a.feesFileId ? 'جاري التنزيل…' : 'ملف الرسوم' }}</button>
             </div>
           </div>
         </section>
@@ -119,7 +120,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">تصدير</span><h2>تصدير المعاملات إلى PDF</h2></div></div>
-      <p class="arch-note">لكل يوم ملفان مستقلان، فلا تختلط معاملات تاريخين: ملف المعاملات (جدول بالتسلسل ثم مستندات كل معاملة) وملف الرسوم. اترك التاريخين فارغين لتصدير كل الأيام (حتى 31 يوماً).</p>
+      <p class="arch-note">لكل يوم ملفاته المستقلة، فلا تختلط معاملات تاريخين: ملف المعاملات (ملخص الرسوم، جدول بالتسلسل، ثم مستندات كل معاملة) وأرشيف التفريغ إن وُجدت صور. اترك التاريخين فارغين لتصدير كل الأيام (حتى 31 يوماً).</p>
       <div class="arch-export">
         <div class="field"><label>من تاريخ</label><input v-model="from" type="date" class="input"></div>
         <div class="field"><label>إلى تاريخ</label><input v-model="to" type="date" class="input"></div>
@@ -127,10 +128,10 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
       </div>
       <div v-if="exported.length" class="arch-days export-files">
         <div v-for="f in exported" :key="f.txFileId" class="arch-day">
-          <div><b>{{ f.day }}</b><small>{{ f.count }} معاملة · {{ formatIQD(f.total) }} · {{ size(f.txSize + f.feesSize) }}</small></div>
+          <div><b>{{ f.day }}</b><small>{{ f.count }} معاملة · {{ formatIQD(f.total) }} · {{ size(f.txSize + (f.unloadSize || 0)) }}</small></div>
           <div class="right-actions">
             <button class="btn primary mini" :disabled="!!busy" @click="dl(f.txFileId, f.txName)">{{ busy === f.txFileId ? 'جاري التنزيل…' : 'ملف المعاملات' }}</button>
-            <button class="btn mini" :disabled="!!busy" @click="dl(f.feesFileId, f.feesName)">{{ busy === f.feesFileId ? 'جاري التنزيل…' : 'ملف الرسوم' }}</button>
+            <button v-if="f.unloadFileId" class="btn mini" :disabled="!!busy" @click="dl(f.unloadFileId, f.unloadName)">{{ busy === f.unloadFileId ? 'جاري التنزيل…' : 'أرشيف التفريغ' }}</button>
           </div>
         </div>
         <button v-if="exported.length > 1" class="btn" :disabled="!!busy" @click="downloadAllExports">تنزيل كل الملفات</button>

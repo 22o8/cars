@@ -46,7 +46,7 @@ test('mixed Arabic/number text keeps serials and dates intact', () => {
   assert.deepEqual(visualRuns('29181 أربيل').map(r => r.rtl ? 'R' : r.text), ['R', '29181'])
 })
 
-test('each save is a separate version with two files: transactions (with documents) and fees', async () => {
+test('each save is a separate version; transactions file has fees and documents; unloading photos go to their own file', async () => {
   // مستند تجريبي من صفحتين (لا نستخدم مستندات عملاء حقيقية في الاختبارات)
   const sample = await PDFDocument.create(); sample.addPage([842, 595]); sample.addPage([842, 595])
   await writeCloudFile(ev(), 'default', 'file_doc1', await sample.save(), 'application/pdf')
@@ -56,12 +56,19 @@ test('each save is a separate version with two files: transactions (with documen
   const a1 = (await build(ARCH({ body: { day: today } }))).archive
   assert.equal(a1.count, 1, 'only that day'); assert.equal(a1.total, 65000); assert.equal(a1.attachmentsIncluded, 1)
   const tx = await PDFDocument.load((await readCloudFile(ev(), 'default', a1.txFileId)).bytes)
-  const fees = await PDFDocument.load((await readCloudFile(ev(), 'default', a1.feesFileId)).bytes)
-  assert.ok(tx.getPageCount() >= 4, 'summary + cover + 2 document pages')
-  assert.equal(fees.getPageCount(), 1, 'fees file has no documents')
-  await syncTx(CLERK({ body: { id: 't3', serial: '2026-00003', createdAt: new Date().toISOString(), direction: 'export', fees: [{ id: 'export_fee', name: 'رسم', amount: 65000 }] } }))
+  assert.ok(tx.getPageCount() >= 4, 'summary with fees + cover + 2 document pages')
+  assert.equal(a1.unloadFileId, undefined, 'no unloading file when no photos were uploaded')
+  // صور التفريغ (اختيارية) تذهب لملف مستقل ولا تدخل ملف المعاملات
+  const photo = await PDFDocument.create(); photo.addPage([600, 800])
+  await writeCloudFile(ev(), 'default', 'file_unload1', await photo.save(), 'application/pdf')
+  await syncTx(CLERK({ body: { id: 't3', serial: '2026-00003', createdAt: new Date().toISOString(), direction: 'export', fees: [{ id: 'export_fee', name: 'رسم', amount: 65000 }], attachments: [{ id: 'file_unload1', name: 'u.pdf', category: 'unloading-photo' }] } }))
   const a2 = (await build(ARCH({ body: { day: today } }))).archive
-  assert.equal(a2.count, 2); assert.notEqual(a2.txFileId, a1.txFileId)
+  assert.equal(a2.count, 2); assert.equal(a2.total, 130000); assert.notEqual(a2.txFileId, a1.txFileId)
+  assert.equal(a2.unloadCount, 1, 'only transactions with unloading photos')
+  const un = await PDFDocument.load((await readCloudFile(ev(), 'default', a2.unloadFileId)).bytes)
+  assert.equal(un.getPageCount(), 3, 'summary + cover + 1 photo page')
+  const tx2 = await PDFDocument.load((await readCloudFile(ev(), 'default', a2.txFileId)).bytes)
+  assert.equal(tx2.getPageCount(), tx.getPageCount(), 'unloading photos are not in the transactions file')
   const list = (await days(ARCH())).archives
   assert.equal(list.length, 2, 'both versions are kept'); assert.equal(list[0].id, a2.id, 'newest first')
   assert.ok(await readCloudFile(ev(), 'default', a1.txFileId), 'older version still downloadable')
@@ -74,16 +81,16 @@ test('versions older than 10 days are removed with their files', async () => {
   h.set(a.id, JSON.stringify({ ...a, createdAt: new Date(Date.now() - 11 * 86400_000).toISOString() }))
   assert.equal((await days(ARCH())).archives.length, 0)
   assert.equal(await readCloudFile(ev(), 'default', a.txFileId), null)
-  assert.equal(await readCloudFile(ev(), 'default', a.feesFileId), null)
+
 })
 
-test('export makes separate transactions and fees files per day', async () => {
+test('export makes separate files per day', async () => {
   await syncTx(CLERK({ body: { id: 't1', serial: '1', createdAt: new Date().toISOString(), direction: 'export' } }))
   await syncTx(CLERK({ body: { id: 't2', serial: '2', createdAt: '2020-01-01T00:00:00Z', direction: 'export' } }))
   const all = (await exp(ARCH({ body: {} }))).export
   assert.equal(all.count, 2); assert.equal(all.files.length, 2, 'one pair per day, days never mixed')
   assert.deepEqual(all.files.map(f => f.day), ['2020-01-01', today])
-  assert.ok(all.files.every(f => f.count === 1 && f.txFileId && f.feesFileId))
+  assert.ok(all.files.every(f => f.count === 1 && f.txFileId && !f.unloadFileId))
   assert.equal((await exp(ARCH({ body: { from: today } }))).export.files.length, 1)
 })
 

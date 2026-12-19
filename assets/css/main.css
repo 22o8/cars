@@ -493,3 +493,9 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .theme-toggle{grid-template-columns:1fr!important}
 .plat-check{grid-column:1/-1;font-size:12px;display:flex;align-items:center}.plat-check input{margin-inline-end:6px}
 .arch-day-group{display:grid;gap:6px}.arch-day-title{font-size:13px;margin-top:4px}
+/* v2: صور التفريغ */
+.unload-zone{border:1px dashed var(--primary);border-radius:12px;padding:12px;margin:12px 0;display:grid;gap:10px;background:color-mix(in srgb,var(--primary) 4%,var(--card))}
+.unload-head{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.unload-head small{display:block;color:var(--muted);font-size:11px;margin-top:3px;line-height:1.6}
+.unload-btn{white-space:nowrap;cursor:pointer}
+@media(max-width:760px){.clear-row{flex-wrap:wrap}.clear-row .clear-main{flex-basis:100%}.unload-btn{flex:1;text-align:center}}

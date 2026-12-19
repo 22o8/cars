@@ -6,6 +6,14 @@ import { normalizeArabic } from '~/utils/companyMatch'
 
 const route = useRoute(); const router = useRouter()
 const { transactions, companies, completeMany, isFinished, blockedStage } = useTransactions()
+const unloading = useUnloading()
+const uploading = ref('')
+async function uploadUnloading(t: Transaction, e: Event) {
+  const input = e.target as HTMLInputElement; const files = Array.from(input.files || []); input.value = ''
+  if (!files.length) return
+  uploading.value = t.id
+  try { const n = await unloading.upload(t, files); notify(`تم رفع ${n} صورة تفريغ للمعاملة ${t.serial}`) } catch (err: any) { alert(err?.message || 'تعذر الرفع') } finally { uploading.value = '' }
+}
 const q = ref(''); const toast = ref('')
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 3200) }
 
@@ -129,6 +137,7 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
             <small>{{ t.driverName }} · {{ t.vehicleNumber }}</small>
             <small v-if="blockedStage(t)" class="problem-line">⚠ مشكلة في {{ blockedStage(t)!.label }}: {{ blockedStage(t)!.note }}</small>
           </div>
+          <label class="btn ghost mini unload-btn" :class="{disabled: uploading === t.id}" title="صور محتويات التفريغ (اختياري)">{{ uploading === t.id ? 'جاري الرفع…' : `صور التفريغ${unloading.photos(t).length ? ` (${unloading.photos(t).length})` : ''}` }}<input type="file" accept="image/*,application/pdf" multiple hidden :disabled="uploading === t.id" @change="uploadUnloading(t, $event)"></label>
           <NuxtLink :to="`/transactions/${t.id}`" class="row-action">فتح</NuxtLink>
         </div>
       </div>
