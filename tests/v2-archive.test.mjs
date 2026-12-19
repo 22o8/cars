@@ -13,7 +13,7 @@ const { readCloudFile, writeCloudFile } = await jiti.import('../server/utils/clo
 const api = p => jiti.import('../server/api/' + p, { default: true })
 const login = await api('auth/login.post.ts'), syncTx = await api('sync/transaction/index.post.ts'), syncState = await api('sync/state.get.ts')
 const feesGet = await api('settings/fees.get.ts'), feesPost = await api('settings/fees.post.ts')
-const days = await api('archive/days.get.ts'), build = await api('archive/build.post.ts'), exp = await api('archive/export.post.ts'), purge = await api('archive/purge.post.ts'), cron = await api('cron/daily-archive.get.ts')
+const days = await api('archive/days.get.ts'), build = await api('archive/build.post.ts'), exp = await api('archive/export.post.ts'), purge = await api('archive/purge.post.ts'), delDay = await api('archive/delete-day.post.ts'), cron = await api('cron/daily-archive.get.ts')
 const ev = (x = {}) => ({ headers: {}, context: {}, ...x })
 async function signIn(code, u, p) { const e = ev({ body: { username: u, password: p, tenantCode: code } }); await login(e); const cookies = { tarabil_session: e.setCookies.tarabil_session.value }; return (x = {}) => ev({ cookies, ...x }) }
 const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10)
@@ -56,7 +56,7 @@ test('each save is a separate version; transactions file has fees and documents;
   const a1 = (await build(ARCH({ body: { day: today } }))).archive
   assert.equal(a1.count, 1, 'only that day'); assert.equal(a1.total, 65000); assert.equal(a1.attachmentsIncluded, 1)
   const tx = await PDFDocument.load((await readCloudFile(ev(), 'default', a1.txFileId)).bytes)
-  assert.ok(tx.getPageCount() >= 4, 'summary with fees + cover + 2 document pages')
+  assert.equal(tx.getPageCount(), 3, 'summary with fees + the 2 creation document pages, no cover page')
   assert.equal(a1.unloadFileId, undefined, 'no unloading file when no photos were uploaded')
   // صور التفريغ (اختيارية) تذهب لملف مستقل ولا تدخل ملف المعاملات
   const photo = await PDFDocument.create(); photo.addPage([600, 800])
@@ -118,4 +118,23 @@ test('purge: admin only, needs the word, removes transactions and their files bu
   const after = (await days(ARCH())).archives
   assert.equal(after.length, 2, 'a new save adds a version and never overwrites the old one')
   assert.equal(after[1].count, 1)
+})
+
+test('archive header names the saver: manager as المدير, employee by name only', async () => {
+  const { archiveByLine } = await jiti.import('../server/utils/archives.ts')
+  assert.equal(archiveByLine({ role: 'tenant_admin', name: 'محمد' }), 'المدير')
+  assert.equal(archiveByLine({ role: 'system_admin', name: 'محمد' }), 'المدير')
+  assert.equal(archiveByLine({ role: 'employee', name: 'علي' }), 'علي')
+})
+
+test('delete today archive: manager only, removes every version and its files, keeps transactions', async () => {
+  await syncTx(CLERK({ body: { id: 't1', serial: '1', createdAt: new Date().toISOString(), direction: 'export' } }))
+  const a = (await build(ARCH({ body: { day: today } }))).archive
+  await build(ARCH({ body: { day: today } }))
+  await assert.rejects(() => delDay(ARCH({ body: { day: today } })), { statusCode: 403 })
+  const r = await delDay(BOSS({ body: { day: today } }))
+  assert.equal(r.deleted, 2)
+  assert.equal((await days(ARCH())).archives.length, 0)
+  assert.equal(await readCloudFile(ev(), 'default', a.txFileId), null)
+  assert.equal((await syncState(BOSS())).transactions.length, 1)
 })

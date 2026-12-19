@@ -117,7 +117,7 @@ const createTenant = () => run(async () => {
         <div class="ops-chips"><span>الموظفون <b>{{ t.employees }}</b></span><span>المعاملات <b>{{ t.transactions }}</b></span><span>أجهزة ASYCUDA <b>{{ t.devices }}</b></span><span v-if="!t.active" class="warn">معطلة</span></div>
         <div class="plat-managers">
           <div v-for="m in t.managers" :key="m.id" class="plat-mgr" :class="{ off: !m.active }">
-            <span class="current-chip">{{ m.role === 'system_admin' ? 'مالك النظام' : 'مدير' }}</span>
+            <span class="current-chip">{{ m.role === 'system_admin' ? 'مالك النظام' : 'المدير' }}</span>
             <input v-model="mgrEdit[m.id]!.displayName" class="input compact" placeholder="الاسم">
             <input v-model="mgrEdit[m.id]!.username" class="input compact ltr-field" placeholder="اسم المستخدم" :disabled="m.role === 'system_admin' && m.id !== me?.id">
             <input v-model="mgrEdit[m.id]!.password" class="input compact ltr-field" type="password" autocomplete="new-password" placeholder="كلمة مرور جديدة (اختياري)">

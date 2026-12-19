@@ -81,10 +81,12 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   newPage()
   page.drawRectangle({ x: M, y: y - 64, width: W, height: 64, color: BRAND })
   text(o.title, R - 14, y - 30, 18, bold, rgb(1, 1, 1), W - 28)
-  text(`${o.tenantName}${o.subtitle ? ' · ' + o.subtitle : ''} · أُنشئ ${baghdadTime(new Date().toISOString())}`, R - 14, y - 52, 9, font, rgb(0.85, 0.96, 0.94), W - 28)
+  if (o.subtitle) text(o.subtitle, R - 14, y - 52, 9.5, font, rgb(0.85, 0.96, 0.94), W - 28)
   y -= 92
   const withFees = o.mode === 'full'
-  const docsOf = (t: any) => (t.attachments || []).filter((a: any) => a?.id && a.category !== 'merged' && (withFees ? !isUnloading(a) : isUnloading(a)))
+  // ملف المعاملات: صور/ملفات إنشاء المعاملة فقط. أرشيف التفريغ: صور التفريغ فقط.
+  const isCreationDoc = (a: any) => a.category === 'transaction-doc' || a.stageKey === 'created'
+  const docsOf = (t: any) => (t.attachments || []).filter((a: any) => a?.id && a.category !== 'merged' && (withFees ? isCreationDoc(a) && !isUnloading(a) : isUnloading(a)))
   const photoCount = txs.reduce((s, t) => s + docsOf(t).length, 0)
   const boxes: [string, string][] = [['عدد المعاملات', String(txs.length)], ['تصدير', String(txs.filter(t => t.direction === 'export').length)], ['استيراد', String(txs.filter(t => t.direction !== 'export').length)], withFees ? ['مجموع الرسوم', iqd(total)] : ['صور التفريغ', String(photoCount)]]
   const bw = (W - 3 * 8) / 4
@@ -151,7 +153,8 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
     for (const { t, fees } of feeRows) {
       const docs = docsOf(t)
       if (!docs.length) continue
-      // صفحة تعريف المعاملة
+      // صفحة تعريف المعاملة (في أرشيف التفريغ فقط؛ ملف المعاملات يعرض الصور مباشرة بعد الجدول)
+      if (withFees) { await addDocs(t, docs); continue }
       newPage()
       page.drawRectangle({ x: M, y: y - 40, width: W, height: 40, color: SOFT, borderColor: LINE, borderWidth: 0.6 })
       text(withFees ? `مستندات المعاملة ${t.serial || ''}` : `صور تفريغ المعاملة ${t.serial || ''}`, R - 12, y - 18, 13, bold, BRAND, W - 24)
@@ -166,7 +169,15 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
         text('مجموع رسوم المعاملة', R, y, 9.5, bold, INK, 220); text(iqd(feesTotal(fees)), R - 230, y, 10.5, bold, BRAND, 150); y -= 26
       } else y -= 10
       text(withFees ? `عدد المستندات: ${docs.length}` : `عدد صور التفريغ: ${docs.length}`, R, y, 9, font, MUTED); y -= 14
-
+      await addDocs(t, docs)
+    }
+    if (skipped) {
+      newPage()
+      text('ملاحظة', R, y, 12, bold); y -= 20
+      text(`لم يُضمّن ${skipped} مستند (حجم كبير أو صيغة غير مدعومة أو غير موجود). افتحه من صفحة المعاملة.`, R, y, 9.5, font, MUTED, W)
+    }
+  }
+  async function addDocs(t: any, docs: any[]) {
       for (const a of docs) {
         if (usedBytes >= cap) { skipped++; continue }
         const file = await readCloudFile(event, o.tenantId, a.id).catch(() => null)
@@ -188,12 +199,6 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
           usedBytes += file.bytes.length; included++
         } catch { skipped++ }
       }
-    }
-    if (skipped) {
-      newPage()
-      text('ملاحظة', R, y, 12, bold); y -= 20
-      text(`لم يُضمّن ${skipped} مستند (حجم كبير أو صيغة غير مدعومة أو غير موجود). افتحه من صفحة المعاملة.`, R, y, 9.5, font, MUTED, W)
-    }
   }
   const bytes = await doc.save()
   return { bytes, count: txs.length, total, attachmentsIncluded: included, attachmentsSkipped: skipped }

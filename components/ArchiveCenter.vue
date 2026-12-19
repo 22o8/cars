@@ -39,6 +39,17 @@ async function buildToday() {
     notify(`تم الحفظ والتنزيل: ${r.archive.count} معاملة`)
   } catch (e) { fail(e) } finally { busy.value = '' }
 }
+const delOpen = ref(false)
+const todayArchives = computed(() => archives.value.filter((a: any) => a.day === today.value))
+async function deleteToday() {
+  busy.value = 'del-today'
+  try {
+    const r: any = await $fetch('/api/archive/delete-day', { method: 'POST', body: { day: today.value } })
+    delOpen.value = false
+    await loadArchives()
+    notify(r.deleted ? `تم حذف أرشيف اليوم من السحابة (${r.deleted} نسخة)` : 'لا يوجد أرشيف محفوظ لليوم')
+  } catch (e) { fail(e) } finally { busy.value = '' }
+}
 async function dl(fileId: string, name: string) {
   if (!fileId) return
   busy.value = fileId
@@ -85,7 +96,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">اليوم {{ today }}</span><h2>معاملات اليوم ورسومها</h2></div>
-        <div class="right-actions"><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ والتنزيل…' : 'حفظ وتنزيل أرشيف اليوم' }}</button></div></div>
+        <div class="right-actions"><button v-if="isAdmin" class="btn danger" :disabled="!!busy || !todayArchives.length" @click="delOpen = true">حذف أرشيف اليوم</button><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ والتنزيل…' : 'حفظ وتنزيل أرشيف اليوم' }}</button></div></div>
       <div class="ops-chips"><span>معاملات اليوم <b>{{ todayList.length }}</b></span><span>رسوم اليوم <b>{{ formatIQD(todayTotal) }}</b></span><span v-for="b in todayBreakdown" :key="b.name">{{ b.name }}: {{ b.count }} × = <b>{{ formatIQD(b.sum) }}</b></span></div>
       <div class="arch-list">
         <div v-for="t in todayList" :key="t.id" class="arch-row">
@@ -143,6 +154,13 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
       <p class="arch-note">تحذف كل المعاملات ومستنداتها ومسوداتها ويبدأ النظام من جديد. تبقى الشركات والموظفون والحسابات ونسخ الأرشيف (حتى تنتهي مدتها بعد 10 أيام). صدّر PDF قبلها.</p>
     </section>
 
+    <div v-if="delOpen" class="modal-backdrop" @click.self="delOpen = false">
+      <div class="modal">
+        <h3>حذف أرشيف اليوم {{ today }}</h3>
+        <p class="arch-note">سيُحذف من السحابة كل ما حُفظ اليوم ({{ todayArchives.length }} نسخة) بملفاتها نهائياً. المعاملات نفسها لا تُحذف، ويمكنك الحفظ من جديد.</p>
+        <div class="modal-actions"><button class="btn ghost" @click="delOpen = false">إلغاء</button><button class="btn danger" :disabled="busy === 'del-today'" @click="deleteToday">{{ busy === 'del-today' ? 'جاري الحذف…' : 'حذف' }}</button></div>
+      </div>
+    </div>
     <div v-if="purgeOpen" class="modal-backdrop" @click.self="purgeOpen = false">
       <div class="modal">
         <h3>تصفية الأرشيف نهائياً؟</h3>
