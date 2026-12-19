@@ -37,6 +37,7 @@ const agent = (id, token, extra = {}) => ev({ headers: { authorization: 'Bearer 
 
 beforeEach(async () => {
   store.clear()
+  store.set('tarabil:v2:platform:settings', JSON.stringify({ unifiedMaintenance: false }))
   await accounts.createTenant(ev(), { id: 'default', name: 'أ', code: 'AAA' })
   const tb = await accounts.createTenant(ev(), { name: 'ب', code: 'BBB' })
   await accounts.createUser(ev(), { tenantId: 'default', username: 'boss', displayName: 'مدير', password: 'boss-pass-1', role: 'system_admin' })

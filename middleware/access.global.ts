@@ -6,7 +6,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (!loaded.value) await refresh()
   if (to.path === '/login') return user.value ? navigateTo(useAuth().homePath()) : undefined
   if (!user.value) return navigateTo('/login')
-  if (to.path === '/no-access') return
+  if (to.path === '/no-access' || to.path === '/maintenance') return
+  // صفحة الإجراء الموحد تحت الصيانة مؤقتاً (يتحكم بها مالك النظام).
+  if (to.path.startsWith('/unified-procedure') && useSession().platform.value.unifiedMaintenance) return navigateTo('/maintenance')
   const { canOpen, homePath } = useAuth()
   if (!canOpen(to.path)) return navigateTo(homePath())
 })

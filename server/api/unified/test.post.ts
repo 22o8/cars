@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { redisCommand, setJson } from '../../utils/redis'
 import { requirePage } from '../../utils/session'
+import { assertUnifiedAvailable } from '../../utils/platform'
 import { deviceForTenant } from '../../utils/devices'
 import { jobKey, queueKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
 
 export default defineEventHandler(async (event) => {
   const tenantId = (await requirePage(event, 'unified')).tenant.id
+  await assertUnifiedAvailable(event)
   const deviceId = await deviceForTenant(event, tenantId)
   const id = randomUUID()
   const job: UnifiedCloudJob = {

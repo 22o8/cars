@@ -63,4 +63,4 @@ export async function notifyTenant(event: H3Event, tenantId: string, who: (u: Ac
   } catch (e) { console.warn('[push] notify failed', e); return 0 }
 }
 
-export const canSeePage = (page: string) => (u: AccountUser) => u.role === 'system_admin' || (u.pages as string[]).includes(page)
+export const canSeePage = (page: string) => (u: AccountUser) => u.role === 'system_admin' || u.role === 'tenant_admin' || (u.pages as string[]).includes(page)

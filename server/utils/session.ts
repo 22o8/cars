@@ -72,12 +72,19 @@ export async function requireSession(event: H3Event) {
 
 export async function requireSystemAdmin(event: H3Event) {
   const session = await requireSession(event)
-  if (session.user.role !== 'system_admin') throw fail(403, 'هذه العملية لمدير النظام فقط')
+  if (session.user.role !== 'system_admin') throw fail(403, 'هذه العملية لمالك النظام فقط')
   return session
 }
 
 export function hasPage(user: AccountUser, page: PageKey) {
-  return user.role === 'system_admin' || user.pages.includes(page)
+  return user.role === 'system_admin' || user.role === 'tenant_admin' || user.pages.includes(page)
+}
+
+/** مدير شركة التخليص أو مالك المنصة: إدارة بيانات شركة الجلسة فقط. */
+export async function requireManager(event: H3Event) {
+  const session = await requireSession(event)
+  if (session.user.role !== 'system_admin' && session.user.role !== 'tenant_admin') throw fail(403, 'هذه العملية لمدير شركة التخليص فقط')
+  return session
 }
 
 /** يسمح إذا كان للمستخدم أي صفحة من الصفحات المذكورة. */

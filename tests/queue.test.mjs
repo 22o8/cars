@@ -12,6 +12,8 @@ const RECENT = 'tarabil:t:default:unified:recent'
 let sessionCookies = {}
 async function signIn(){
  const ev={headers:{},context:{}}
+ // الصيانة مفعلة افتراضياً؛ اختبارات الطابور تعمل والصفحة مفعّلة.
+ store.set('tarabil:v2:platform:settings', JSON.stringify({ unifiedMaintenance: false }))
  await accounts.createTenant(ev,{id:'default',name:'الافتراضية',code:'MAIN1'})
  await accounts.createUser(ev,{tenantId:'default',username:'clerk',displayName:'مخلص',password:'clerk-pass-1',pages:['unified']})
  const e={headers:{},context:{},body:{username:'clerk',password:'clerk-pass-1',tenantCode:'MAIN1'}}

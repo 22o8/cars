@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { redisCommand } from '../../utils/redis'
 import { requirePage } from '../../utils/session'
+import { assertUnifiedAvailable } from '../../utils/platform'
 import { deviceForTenant } from '../../utils/devices'
 import { queueKey, recentKey, type UnifiedCloudJob } from '../../utils/unified'
 
@@ -25,6 +26,7 @@ return result`
 
 export default defineEventHandler(async (event) => {
   const tenantId = (await requirePage(event, 'unified')).tenant.id
+  await assertUnifiedAvailable(event)
   const deviceId = await deviceForTenant(event, tenantId)
   const body = await readBody(event)
   const companyCode = String(body?.companyCode || '').replace(/\D/g, '').slice(0, 20)

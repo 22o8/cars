@@ -1,9 +1,11 @@
 import { getJson, redisCommand, setJson } from '../../../../utils/redis'
 import { requirePage } from '../../../../utils/session'
+import { assertUnifiedAvailable } from '../../../../utils/platform'
 import { finalScreenshotKey, jobKey, queueKey, type UnifiedCloudJob, getTenantJob } from '../../../../utils/unified'
 
 export default defineEventHandler(async (event) => {
   const tenantId = (await requirePage(event, 'unified')).tenant.id
+  await assertUnifiedAvailable(event)
   const id = getRouterParam(event, 'id') || ''
   const job = await getTenantJob(event, tenantId, id)
   if (!job) throw createError({ statusCode: 404, statusMessage: 'الطلب غير موجود.' })

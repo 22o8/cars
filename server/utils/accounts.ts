@@ -5,7 +5,9 @@ import { ACCOUNT_KEYS, assertTenantId, normalizeTenantCode, normalizeUsername } 
 import { hashPassword, validatePasswordStrength } from './password'
 import { sanitizePages, type PageKey } from '../../utils/permissions'
 
-export type AccountRole = 'system_admin' | 'employee'
+// system_admin: مالك المنصة (لوحة الإدارة). tenant_admin: مدير شركة تخليص يدير موظفيها. employee: موظف بصفحات محددة.
+export type AccountRole = 'system_admin' | 'tenant_admin' | 'employee'
+export const isManagerRole = (r: string) => r === 'system_admin' || r === 'tenant_admin'
 
 export interface TenantRecord {
   id: string
@@ -94,9 +96,20 @@ export async function createTenant(event: H3Event, input: { name: string; code: 
   return tenant
 }
 
-export async function updateTenant(event: H3Event, tenantId: string, patch: { name?: string; active?: boolean }) {
+export async function updateTenant(event: H3Event, tenantId: string, patch: { name?: string; active?: boolean; code?: string }) {
   const tenant = await getTenant(event, tenantId)
   if (!tenant) throw fail(404, 'شركة التخليص غير موجودة')
+  if (patch.code !== undefined) {
+    const code = normalizeTenantCode(patch.code)
+    if (!validTenantCode(code)) throw fail(400, 'الرمز التعريفي يجب أن يكون 3-32 حرفاً إنجليزياً أو رقماً')
+    if (code !== tenant.code) {
+      // حجز الرمز الجديد ذرياً ثم تحرير القديم؛ الجلسات الحالية لا تتأثر.
+      const reserved = await redisCommand(event, ['SET', ACCOUNT_KEYS.tenantCode(code), tenant.id, 'NX'])
+      if (!reserved) throw fail(409, 'الرمز التعريفي مستخدم لشركة أخرى')
+      await redisCommand(event, ['DEL', ACCOUNT_KEYS.tenantCode(tenant.code)])
+      tenant.code = code
+    }
+  }
   if (patch.name !== undefined) {
     const name = String(patch.name).trim().slice(0, 160)
     if (!name) throw fail(400, 'اسم شركة التخليص مطلوب')
@@ -140,16 +153,28 @@ export async function createUser(event: H3Event, input: { tenantId: string; user
   const displayName = String(input.displayName || '').trim().slice(0, 120) || username
   const weak = validatePasswordStrength(input.password)
   if (weak) throw fail(400, weak)
-  const role: AccountRole = input.role === 'system_admin' ? 'system_admin' : 'employee'
+  const role: AccountRole = input.role === 'system_admin' || input.role === 'tenant_admin' ? input.role : 'employee'
   const id = 'u' + randomBytes(6).toString('hex')
   const reserved = await redisCommand(event, ['SET', ACCOUNT_KEYS.username(tenantId, username), id, 'NX'])
   if (!reserved) throw fail(409, 'اسم المستخدم موجود في شركة التخليص هذه')
   const user: AccountUser = {
     id, tenantId, username, displayName, role,
-    pages: role === 'system_admin' ? [] : sanitizePages(input.pages),
+    pages: isManagerRole(role) ? [] : sanitizePages(input.pages),
     active: true, passwordHash: await hashPassword(String(input.password)), sessionVersion: 1,
     createdAt: now(), updatedAt: now()
   }
   await redisCommand(event, ['HSET', ACCOUNT_KEYS.users(tenantId), id, JSON.stringify(user)])
+  return user
+}
+
+/** تغيير اسم المستخدم مع الحفاظ على عدم التكرار داخل شركة التخليص. */
+export async function renameUser(event: H3Event, user: AccountUser, username: string) {
+  const next = normalizeUsername(username)
+  if (next === user.username) return user
+  if (!validUsername(next)) throw fail(400, 'اسم المستخدم 3-40 حرفاً إنجليزياً أو رقماً أو . _ -')
+  const reserved = await redisCommand(event, ['SET', ACCOUNT_KEYS.username(user.tenantId, next), user.id, 'NX'])
+  if (!reserved) throw fail(409, 'اسم المستخدم موجود في شركة التخليص هذه')
+  await redisCommand(event, ['DEL', ACCOUNT_KEYS.username(user.tenantId, user.username)])
+  user.username = next
   return user
 }

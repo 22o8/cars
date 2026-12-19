@@ -33,8 +33,10 @@ const adminNav = [
   { to: '/asycuda', path: '/asycuda', label: 'الأسكودة', icon: 'A' },
   { to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' },
   { to: '/settings/companies', path: '/settings/companies', label: 'الشركات', icon: '◫' },
+  { to: '/server-check', path: '/server-check', label: 'فحص سيرفر الأسيكودا', icon: '⚡' },
   { to: '/settings/fees', path: '/settings/fees', label: 'الحسابات', icon: '€' },
-  { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' }
+  { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' },
+  { to: '/platform', path: '/platform', label: 'لوحة الإدارة', icon: '★' }
 ]
 
 const nav = computed(() => adminNav.filter(item => canOpen(item.path)))

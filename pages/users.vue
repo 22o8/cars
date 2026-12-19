@@ -1,12 +1,14 @@
 <script setup lang="ts">
-// إدارة شركات التخليص والموظفين وأجهزة ASYCUDA. لمدير النظام فقط (والخادم يفرض ذلك).
+// إدارة الموظفين: مدير شركة التخليص يدير موظفي شركته فقط. مالك النظام يختار أي شركة ويدير أجهزتها.
+// إنشاء شركات التخليص ومدرائها ورموزها من لوحة الإدارة (/platform).
 import { PAGE_PERMISSIONS } from '~/utils/permissions'
 
 interface Tenant { id: string; name: string; code: string; active: boolean; createdAt: string }
 interface StaffUser { id: string; tenantId: string; username: string; displayName: string; role: string; pages: string[]; active: boolean }
 interface Device { deviceId: string; tenantId: string; name: string; active: boolean; createdAt: string; lastSeen?: string; legacy?: boolean }
 
-const { user: me } = useSession()
+const { user: me, isOwner } = useSession()
+const route = useRoute()
 const tenants = ref<Tenant[]>([])
 const selectedId = ref('')
 const staff = ref<StaffUser[]>([])
@@ -32,15 +34,23 @@ function fail(e: any) { error.value = e?.data?.statusMessage || 'تعذر تنف
 async function run(fn: () => Promise<any>) { busy.value = true; error.value = ''; try { await fn() } catch (e) { fail(e) } finally { busy.value = false } }
 
 async function loadTenants() {
+  if (!isOwner.value) {
+    const { tenant } = useSession()
+    tenants.value = tenant.value ? [{ ...tenant.value, active: true, createdAt: '' }] : []
+    selectedId.value = tenant.value?.id || ''
+    return
+  }
   const r: any = await $fetch('/api/admin/tenants', { cache: 'no-store' as any })
   tenants.value = r.tenants
+  const wanted = String(route.query.tenant || '')
+  if (wanted && tenants.value.some(t => t.id === wanted)) selectedId.value = wanted
   if (!tenants.value.some(t => t.id === selectedId.value)) selectedId.value = me.value?.tenantId || tenants.value[0]?.id || ''
 }
 async function loadTenantData() {
   if (!selectedId.value) return
   const [u, d]: any[] = await Promise.all([
     $fetch('/api/admin/users', { query: { tenantId: selectedId.value }, cache: 'no-store' as any }),
-    $fetch('/api/admin/devices', { cache: 'no-store' as any })
+    isOwner.value ? $fetch('/api/admin/devices', { cache: 'no-store' as any }) : Promise.resolve({ devices: [] })
   ])
   staff.value = u.users; devices.value = d.devices
 }
@@ -98,44 +108,39 @@ function seen(iso?: string) { if (!iso) return 'لم يتصل بعد'; const s =
 
 <template>
   <section class="work-hero">
-    <div><span class="eyebrow">إدارة النظام</span><h1>شركات التخليص والموظفون</h1><p>أنشئ شركات التخليص ورموزها، وأضف الموظفين وحدد الصفحات التي تظهر لكل موظف.</p></div>
-    <span class="soft-chip">{{ tenants.length }} شركة تخليص</span>
+    <div><span class="eyebrow">{{ selected?.name || 'الموظفون' }}</span><h1>الموظفون</h1><p>أضف موظفي شركة التخليص وحدد الصفحات التي تظهر لكل موظف.</p></div>
+    <NuxtLink v-if="isOwner" to="/platform" class="btn ghost">لوحة الإدارة</NuxtLink>
   </section>
   <div v-if="error" class="notice danger notice-v2">{{ error }}</div>
 
-  <section class="admin-layout">
-    <aside class="card card-v2 admin-tenants">
+  <section class="admin-layout" :class="{ single: !isOwner }">
+    <aside v-if="isOwner" class="card card-v2 admin-tenants">
       <div class="section-title section-title-v2"><div><span class="eyebrow">شركات التخليص</span><h2>اختر شركة</h2></div></div>
       <div class="tenant-list">
         <button v-for="t in tenants" :key="t.id" type="button" class="tenant-item" :class="{ active: t.id === selectedId, off: !t.active }" @click="selectedId = t.id">
           <b>{{ t.name }}</b><small class="ltr-field">{{ t.code }}</small><span v-if="!t.active" class="tenant-off">معطلة</span>
         </button>
       </div>
-      <form class="admin-form" @submit.prevent="createTenant">
-        <h3>إضافة شركة تخليص</h3>
-        <div class="field"><label>الاسم</label><input v-model="newTenant.name" class="input"></div>
-        <div class="field"><label>الرمز التعريفي <span>يكتبه الموظف عند الدخول</span></label><input v-model="newTenant.code" class="input ltr-field code-input" autocapitalize="characters" placeholder="OFFICE2"></div>
-        <button class="btn primary btn-wide" :disabled="busy || !newTenant.name || !newTenant.code">إضافة</button>
-      </form>
+      <p class="arch-note">إضافة شركات التخليص ورموزها ومدرائها من لوحة الإدارة.</p>
     </aside>
 
     <div v-if="selected" class="admin-main">
       <article class="card card-v2">
         <div class="section-title section-title-v2">
           <div><span class="eyebrow">{{ selected.code }}</span><h2>{{ selected.name }}</h2></div>
-          <button v-if="selected.id !== me?.tenantId" class="btn mini" :class="selected.active ? 'danger' : 'ghost'" :disabled="busy" @click="toggleTenant(selected)">{{ selected.active ? 'تعطيل الشركة' : 'تفعيل الشركة' }}</button>
+          <button v-if="isOwner && selected.id !== me?.tenantId" class="btn mini" :class="selected.active ? 'danger' : 'ghost'" :disabled="busy" @click="toggleTenant(selected)">{{ selected.active ? 'تعطيل الشركة' : 'تفعيل الشركة' }}</button>
         </div>
 
         <div class="staff-list">
           <div v-for="u in staff" :key="u.id" class="staff-row" :class="{ off: !u.active }">
             <div class="user-avatar-lg">{{ u.displayName.slice(0, 1) }}</div>
             <div class="staff-main">
-              <b>{{ u.displayName }} <span v-if="u.role === 'system_admin'" class="current-chip">مدير النظام</span><span v-if="!u.active" class="tenant-off">معطل</span></b>
+              <b>{{ u.displayName }} <span v-if="u.role === 'system_admin'" class="current-chip">مالك النظام</span><span v-if="u.role === 'tenant_admin'" class="current-chip">مدير الشركة</span><span v-if="!u.active" class="tenant-off">معطل</span></b>
               <small class="ltr-field">{{ u.username }}</small>
               <div v-if="editing !== u.id" class="pill-row">
-                <span v-if="u.role === 'system_admin'" class="pill">كل الصفحات</span>
+                <span v-if="u.role !== 'employee'" class="pill">كل الصفحات</span>
                 <span v-for="p in u.pages" :key="p" class="pill">{{ pageLabel(p) }}</span>
-                <span v-if="u.role !== 'system_admin' && !u.pages.length" class="pill warn-pill">لا توجد صفحات</span>
+                <span v-if="u.role === 'employee' && !u.pages.length" class="pill warn-pill">لا توجد صفحات</span>
               </div>
               <div v-else class="page-checks">
                 <label v-for="p in PAGE_PERMISSIONS" :key="p.key"><input v-model="editPages" type="checkbox" :value="p.key"> {{ p.label }}</label>
@@ -147,9 +152,9 @@ function seen(iso?: string) { if (!iso) return 'لم يتصل بعد'; const s =
               </div>
             </div>
             <div class="staff-actions">
-              <button v-if="u.role !== 'system_admin' && editing !== u.id" class="btn ghost mini" @click="startEdit(u)">الصفحات</button>
-              <button class="btn ghost mini" @click="passwordFor = u.id; newPassword = ''">كلمة المرور</button>
-              <button v-if="u.id !== me?.id" class="btn mini" :class="u.active ? 'danger' : 'ghost'" :disabled="busy" @click="toggleUser(u)">{{ u.active ? 'تعطيل' : 'تفعيل' }}</button>
+              <button v-if="u.role === 'employee' && editing !== u.id" class="btn ghost mini" @click="startEdit(u)">الصفحات</button>
+              <button v-if="u.role === 'employee' || u.id === me?.id || (isOwner && u.role !== 'system_admin')" class="btn ghost mini" @click="passwordFor = u.id; newPassword = ''">كلمة المرور</button>
+              <button v-if="u.id !== me?.id && (u.role === 'employee' || (isOwner && u.role !== 'system_admin'))" class="btn mini" :class="u.active ? 'danger' : 'ghost'" :disabled="busy" @click="toggleUser(u)">{{ u.active ? 'تعطيل' : 'تفعيل' }}</button>
             </div>
           </div>
           <div v-if="!staff.length" class="empty-state compact"><b>لا يوجد موظفون بعد</b><span>أضف أول موظف من النموذج أدناه.</span></div>
@@ -169,7 +174,7 @@ function seen(iso?: string) { if (!iso) return 'لم يتصل بعد'; const s =
         </form>
       </article>
 
-      <article class="card card-v2">
+      <article v-if="isOwner" class="card card-v2">
         <div class="section-title section-title-v2"><div><span class="eyebrow">أجهزة ASYCUDA</span><h2>الأجهزة المرتبطة</h2></div></div>
         <div class="staff-list">
           <div v-for="d in tenantDevices" :key="d.deviceId" class="staff-row" :class="{ off: !d.active }">
