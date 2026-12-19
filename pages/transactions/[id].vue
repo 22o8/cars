@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { stageLabel, directionLabel } from '~/utils/stages'
-import { feesTotal, formatIQD } from '~/utils/fees'
+import { applyCompanyFees, companyDayKey, feesTotal, formatIQD, type TxFee } from '~/utils/fees'
 import { UNLOADING_STAGE_KEYS } from '~/composables/useUnloading'
 const route=useRoute()
 const { transactions, update, setStage, currentStage, canComplete, archiveGrandTotal, persist, reportProblem, resolveProblem }=useTransactions()
@@ -25,9 +25,11 @@ function resolve(){if(!tx.value||!current.value)return;resolveProblem(tx.value,c
 function undo(){if(!tx.value||!current.value)return;if(!confirm(`إلغاء إنجاز ${current.value.label}؟`))return;setStage(tx.value,current.value.key,'pending',note.value);note.value=''}
 async function uploadScan(e:Event){if(!tx.value)return;const input=e.target as HTMLInputElement;const files=Array.from(input.files||[]);if(!files.length)return;tx.value.attachments=tx.value.attachments.filter(a=>a.category!=='merged');for(const f of files){const id='file_'+crypto.randomUUID();await saveFile(id,f);tx.value.attachments.push({id,name:f.name,mime:f.type,size:f.size,category:'archive-scan',stageKey:'archive',createdAt:new Date().toISOString(),uploadedBy:currentUser.value.name})}update(tx.value,`رفع سكنر الأرشفة (${files.length} ملف)`);input.value='';notify('تم رفع السكنر')}
 const feeCfg=useFeeSettings(); onMounted(()=>{void feeCfg.load()})
-const txFeeList=computed(()=>tx.value?(tx.value.fees||feeCfg.feesFor(tx.value.direction==='export'?'export':'import')):[])
+const rawFees=(t:any):TxFee[]=>t.fees||feeCfg.feesFor(t.direction==='export'?'export':'import')
+// رسم الشركة اليومي: يُحسب على أول سيارة للشركة في اليوم فقط.
+const txFeeList=computed<TxFee[]>(()=>{if(!tx.value)return [];const k=companyDayKey(tx.value);const group=transactions.value.filter(t=>companyDayKey(t)===k);if(!group.some(t=>t.id===tx.value!.id))group.push(tx.value);const res=applyCompanyFees(group,rawFees);for(const [t,f] of res)if(t.id===tx.value!.id)return f;return rawFees(tx.value)})
 const optionalItems=computed(()=>tx.value?feeCfg.optionalFor(tx.value.direction==='export'?'export':'import'):[])
-function toggleOptional(id:string,on:boolean){if(!tx.value)return;const cur=new Set(txFeeList.value.map(f=>f.id).filter(x=>optionalItems.value.some(o=>o.id===x)));on?cur.add(id):cur.delete(id);tx.value.fees=feeCfg.feesFor(tx.value.direction==='export'?'export':'import',[...cur]);update(tx.value,'تعديل رسوم المعاملة')}
+function toggleOptional(id:string,on:boolean){if(!tx.value)return;const cur=new Set(txFeeList.value.map(f=>f.id).filter(x=>optionalItems.value.some(o=>o.id===x)));on?cur.add(id):cur.delete(id);tx.value.fees=feeCfg.feesFor(tx.value.direction==='export'?'export':'import',[...cur]).map(f=>({...f}));update(tx.value,'تعديل رسوم المعاملة')}
 function fmt(n:number){return new Intl.NumberFormat('ar-IQ').format(Number(n||0))}
 const scanGroups=computed(()=>{
   if(!tx.value)return []
@@ -129,7 +131,7 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
     <aside class="tx-side-stack">
       <section class="card tx-data-card"><div class="card-title-line"><h3>بيانات المعاملة</h3><span>قابلة للتعديل</span></div><div class="compact-details tx-data-list"><div><small>الشركة</small><b>{{tx.companyName}}</b></div><div><small>رمز الشركة</small><b>{{tx.companyCode||'—'}}</b></div><div><small>السائق</small><input v-model="tx.driverName" class="input compact"></div><div><small>رقم السيارة</small><input v-model="tx.vehicleNumber" class="input compact ltr-field"></div><div><small>البضاعة</small><input v-model="tx.goods" class="input compact"></div><div><small>الإجراء الموحد</small><b class="mono-value">{{tx.unifiedProcedureNo||'—'}}</b></div><div><small>رقم البيان</small><b class="mono-value">{{tx.declarationNo||'—'}}</b></div></div></section>
       <section class="card tx-data-card"><div class="card-title-line"><h3>الرسوم</h3><span>{{formatIQD(feesTotal(txFeeList))}}</span></div>
-        <div class="compact-details tx-data-list"><div v-for="f in txFeeList" :key="f.id"><small>{{f.name}}</small><b>{{formatIQD(f.amount)}}</b></div><div v-if="!txFeeList.length"><small>لا توجد رسوم محسوبة</small></div></div>
+        <div class="compact-details tx-data-list"><div v-for="f in txFeeList" :key="f.id"><small>{{f.name}}</small><b v-if="f.shared" class="fee-shared">محسوب مع سيارة أخرى للشركة اليوم</b><b v-else>{{formatIQD(f.amount)}}</b></div><div v-if="!txFeeList.length"><small>لا توجد رسوم محسوبة</small></div></div>
         <div v-if="optionalItems.length" class="fee-toggles"><label v-for="o in optionalItems" :key="o.id"><input type="checkbox" :checked="txFeeList.some(f=>f.id===o.id)" @change="toggleOptional(o.id,($event.target as HTMLInputElement).checked)"> {{o.name}} ({{formatIQD(o.amount)}})</label></div>
       </section>
       <section class="tx-note-card" v-if="tx.notes"><span>ملاحظة الاستقبال</span><p>{{tx.notes}}</p></section>

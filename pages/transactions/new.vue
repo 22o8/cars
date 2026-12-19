@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { Attachment, TransactionDirection } from '~/types'
 import { matchCompany } from '~/utils/companyMatch'
-import { feesTotal, formatIQD } from '~/utils/fees'
+import { companyDayKey, feesTotal, formatIQD } from '~/utils/fees'
 
-const { companies, createMany, addCompany } = useTransactions()
+const { companies, transactions, createMany, addCompany } = useTransactions()
 const { currentUser } = useAuth()
 const { isAdmin, canSee } = useSession()
 const { saveFile, openFile } = useFileStore()
@@ -13,6 +13,15 @@ const fees = useFeeSettings()
 onMounted(() => { void fees.load(true) })
 const optionalFees = ref<string[]>([])
 const previewFees = computed(() => form.direction ? fees.feesFor(form.direction, optionalFees.value) : [])
+// المجموع: رسوم كل سيارة × عدد السيارات + رسم الشركة اليومي مرة واحدة (إلا إذا دُفع اليوم مع معاملة سابقة للشركة).
+const companyPaidToday = computed(() => {
+  const c = companies.value.find(x => x.id === form.companyId); if (!c) return false
+  const k = companyDayKey({ companyName: c.name, companyId: c.id, createdAt: new Date().toISOString() })
+  return transactions.value.some(t => companyDayKey(t) === k)
+})
+const perVehicle = computed(() => feesTotal(previewFees.value.filter(f => !f.perCompany)))
+const perCompany = computed(() => companyPaidToday.value ? 0 : feesTotal(previewFees.value.filter(f => f.perCompany)))
+const previewTotal = computed(() => perVehicle.value * rows.value.length + perCompany.value)
 
 const mode = ref<'single' | 'batch'>('single')
 const toast = ref('')
@@ -236,7 +245,7 @@ function addDraftCompany(d: Draft) {
         <div v-if="fees.optionalFor(form.direction).length" class="inspection-options">
           <label v-for="f in fees.optionalFor(form.direction)" :key="f.id" :class="{checked: optionalFees.includes(f.id)}"><input v-model="optionalFees" type="checkbox" :value="f.id"><span><b>{{ f.name }}</b><small>{{ formatIQD(f.amount) }} — إذا كانت تنطبق على هذه المعاملة</small></span></label>
         </div>
-        <div class="fee-preview"><span v-for="f in previewFees" :key="f.id">{{ f.name }}: <b>{{ formatIQD(f.amount) }}</b></span><strong>لكل معاملة: {{ formatIQD(feesTotal(previewFees)) }}<template v-if="rows.length > 1"> · المجموع: {{ formatIQD(feesTotal(previewFees) * rows.length) }}</template></strong></div>
+        <div class="fee-preview"><span v-for="f in previewFees" :key="f.id">{{ f.name }}: <b>{{ formatIQD(f.amount) }}</b><small v-if="f.perCompany">{{ companyPaidToday ? ' (محسوب اليوم مع معاملة سابقة للشركة)' : ' (مرة واحدة للشركة اليوم)' }}</small></span><strong>{{ rows.length }} سيارة × {{ formatIQD(perVehicle) }}<template v-if="perCompany"> + {{ formatIQD(perCompany) }}</template> = {{ formatIQD(previewTotal) }}</strong></div>
       </template>
       <div class="field notes-field"><label>ملاحظات <span>اختياري</span></label><textarea v-model="form.notes" class="input" rows="2"></textarea></div>
       <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn primary large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submit">{{ rows.length > 1 ? `إنشاء ${rows.length} معاملات` : 'إنشاء المعاملة' }}</button></div>

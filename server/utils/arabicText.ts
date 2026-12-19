@@ -10,6 +10,8 @@ const shaper = (reshaper as any).ArabicShaper || (reshaper as any).default?.Arab
 
 const bidi = (bidiFactory as any)()
 
+const MIRROR: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«' }
+
 export interface TextRun { text: string; rtl: boolean }
 
 export function visualRuns(input: unknown): TextRun[] {
@@ -36,5 +38,7 @@ export function visualRuns(input: unknown): TextRun[] {
       } else i++
     }
   }
-  return runs.map(r => ({ text: r.level % 2 === 1 && /[\u0600-\u06FF]/.test(r.text) ? shaper.convertArabic(r.text) : r.text, rtl: r.level % 2 === 1 }))
+  // قاعدة L4: الأقواس في المقطع العربي تُعكس (مثل "(تصدير)") لأن الخط لا يعكسها.
+  const mirror = (t: string) => t.replace(/[()[\]{}<>«»]/g, c => MIRROR[c] || c)
+  return runs.map(r => ({ text: r.level % 2 === 1 ? mirror(/[\u0600-\u06FF]/.test(r.text) ? shaper.convertArabic(r.text) : r.text) : r.text, rtl: r.level % 2 === 1 }))
 }

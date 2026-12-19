@@ -4,7 +4,7 @@ import fontkit from '@pdf-lib/fontkit'
 import { createHash } from 'node:crypto'
 import { visualRuns } from './arabicText'
 import { readCloudFile } from './cloudFileStore'
-import { computeFees, feesTotal, type FeeItem, type TxFee } from '../../utils/fees'
+import { applyCompanyFees, computeFees, feesTotal, type FeeItem, type TxFee } from '../../utils/fees'
 
 // تقرير الأرشيف PDF: ملخص الرسوم، جدول المعاملات، ثم مستندات كل معاملة (صور وفواتير) مرتبة.
 
@@ -52,7 +52,8 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
 
   // ترتيب حسب التسلسل ثم وقت الإنشاء.
   const txs = [...o.transactions].sort((a, b) => String(a.serial || '').localeCompare(String(b.serial || ''), 'en', { numeric: true }) || String(a.createdAt).localeCompare(String(b.createdAt)))
-  const feeRows = txs.map(t => ({ t, fees: txFees(t, o.feeItems) }))
+  const effective = applyCompanyFees(txs, t => txFees(t, o.feeItems))
+  const feeRows = txs.map(t => ({ t, fees: effective.get(t) || [] }))
   const total = feeRows.reduce((s, r) => s + feesTotal(r.fees), 0)
 
   let page!: PDFPage, y = 0
@@ -120,9 +121,10 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
 
   // تفصيل الرسوم حسب البند
   if (withFees) {
-  const byItem = new Map<string, { name: string; count: number; sum: number }>()
+  const byItem = new Map<string, { name: string; count: number; sum: number; perCompany?: boolean }>()
   for (const r of feeRows) for (const f of r.fees) {
-    const k = f.name; const e = byItem.get(k) || { name: f.name, count: 0, sum: 0 }
+    if (f.shared) continue
+    const k = f.name; const e = byItem.get(k) || { name: f.name, count: 0, sum: 0, perCompany: !!f.perCompany }
     e.count++; e.sum += Number(f.amount) || 0; byItem.set(k, e)
   }
   text('تفصيل الرسوم', R, y, 12, bold); y -= 18
@@ -130,7 +132,7 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   for (const e of byItem.values()) {
     page.drawLine({ start: { x: M, y: y - 5 }, end: { x: R, y: y - 5 }, thickness: 0.4, color: LINE })
     text(e.name, R, y, 9.5, font, INK, W * 0.5)
-    text(`${e.count} معاملة`, R - W * 0.55, y, 9.5, font, MUTED, W * 0.2)
+    text(`${e.count} ${e.perCompany ? 'شركة' : 'معاملة'}`, R - W * 0.55, y, 9.5, font, MUTED, W * 0.2)
     text(iqd(e.sum), R - W * 0.8, y, 9.5, bold, INK, W * 0.2)
     y -= 17
   }

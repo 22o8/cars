@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // مركز الأرشيف v2: رسوم اليوم، الأرشيف اليومي التلقائي، تصدير PDF كامل، وتصفية الأرشيف.
 import type { Transaction } from '~/types'
-import { feesTotal, formatIQD, type TxFee } from '~/utils/fees'
+import { applyCompanyFees, feesTotal, formatIQD, type TxFee } from '~/utils/fees'
 import { directionLabel } from '~/utils/stages'
 
 const { transactions, refreshCloud } = useTransactions()
@@ -15,12 +15,15 @@ const purgeOpen = ref(false), purgeWord = ref('')
 
 const baghdadDay = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
 const today = computed(() => baghdadDay())
-function txFees(t: Transaction): TxFee[] { return Array.isArray(t.fees) ? t.fees : fees.feesFor(t.direction === 'export' ? 'export' : 'import') }
+function rawFees(t: Transaction): TxFee[] { return Array.isArray(t.fees) ? t.fees : fees.feesFor(t.direction === 'export' ? 'export' : 'import') }
 const todayList = computed(() => transactions.value.filter(t => baghdadDay(t.createdAt) === today.value).sort((a, b) => a.createdAt.localeCompare(b.createdAt)))
+// رسم الشركة اليومي يُحسب مرة واحدة لكل شركة.
+const effective = computed(() => applyCompanyFees(todayList.value, rawFees))
+function txFees(t: Transaction): TxFee[] { return effective.value.get(t) || rawFees(t) }
 const todayTotal = computed(() => todayList.value.reduce((s, t) => s + feesTotal(txFees(t)), 0))
 const todayBreakdown = computed(() => {
   const m = new Map<string, { name: string; count: number; sum: number }>()
-  for (const t of todayList.value) for (const f of txFees(t)) { const e = m.get(f.name) || { name: f.name, count: 0, sum: 0 }; e.count++; e.sum += f.amount; m.set(f.name, e) }
+  for (const t of todayList.value) for (const f of txFees(t)) { if (f.shared) continue; const e = m.get(f.name) || { name: f.name, count: 0, sum: 0 }; e.count++; e.sum += f.amount; m.set(f.name, e) }
   return [...m.values()]
 })
 
@@ -97,7 +100,7 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">اليوم {{ today }}</span><h2>معاملات اليوم ورسومها</h2></div>
         <div class="right-actions"><button v-if="isAdmin" class="btn danger" :disabled="!!busy || !todayArchives.length" @click="delOpen = true">حذف أرشيف اليوم</button><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ والتنزيل…' : 'حفظ وتنزيل أرشيف اليوم' }}</button></div></div>
-      <div class="ops-chips"><span>معاملات اليوم <b>{{ todayList.length }}</b></span><span>رسوم اليوم <b>{{ formatIQD(todayTotal) }}</b></span><span v-for="b in todayBreakdown" :key="b.name">{{ b.name }}: {{ b.count }} × = <b>{{ formatIQD(b.sum) }}</b></span></div>
+      <div class="ops-chips"><span>معاملات اليوم <b>{{ todayList.length }}</b></span><span>رسوم اليوم <b>{{ formatIQD(todayTotal) }}</b></span><span v-for="b in todayBreakdown" :key="b.name">{{ b.name }} ({{ b.count }}): <b>{{ formatIQD(b.sum) }}</b></span></div>
       <div class="arch-list">
         <div v-for="t in todayList" :key="t.id" class="arch-row">
           <div><b>{{ t.serial }}</b> <span class="dir-badge" :class="t.direction">{{ directionLabel(t.direction) }}</span><small>{{ t.companyName }}</small></div>

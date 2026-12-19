@@ -29,16 +29,37 @@ beforeEach(async () => {
   BOSS = await signIn('AAA', 'boss', 'boss-pass-1'); ARCH = await signIn('AAA', 'arch', 'arch-pass-12'); CLERK = await signIn('AAA', 'clerk', 'clerk-pass-1'); B = await signIn('BBB', 'arch', 'arch-pass-b1')
 })
 
-test('fees: defaults to 65,000 per export; optional items only when ticked; only admin edits', async () => {
+test('fees: defaults 60,000 per car + 5,500 once per company per day; optional only when ticked; only admin edits', async () => {
   const items = (await feesGet(CLERK())).items
-  assert.deepEqual(fees.computeFees(items, 'export'), [{ id: 'export_fee', name: 'رسم معاملة التصدير', amount: 65000 }])
+  assert.deepEqual(fees.computeFees(items, 'export').map(f => [f.id, f.amount, !!f.perCompany]), [['export_fee', 60000, false], ['export_company_fee', 5500, true]])
   assert.equal(fees.computeFees(items, 'import').length, 0)
   await assert.rejects(() => feesPost(CLERK({ body: { items } })), { statusCode: 403 })
   const next = [...items, { id: 'sgs', name: 'فحص', amount: 25000, direction: 'both', mode: 'optional', enabled: true }, { name: '', amount: 5 }]
   const saved = (await feesPost(BOSS({ body: { items: next } }))).items
-  assert.equal(saved.length, 2, 'unnamed items dropped')
-  assert.equal(fees.feesTotal(fees.computeFees(saved, 'export', ['sgs'])), 90000)
+  assert.equal(saved.length, 3, 'unnamed items dropped')
+  assert.equal(saved[1].mode, 'per_company')
+  assert.equal(fees.feesTotal(fees.computeFees(saved, 'export', ['sgs'])), 90500)
   assert.equal(fees.feesTotal(fees.computeFees(saved, 'import')), 0)
+})
+
+test('company daily fee is charged once: 1 car 65,500, 2 cars 125,500, 3 cars 185,500; other companies and days separate', () => {
+  const items = fees.DEFAULT_FEE_ITEMS
+  const now = '2026-12-19T09:00:00Z', mk = (id, company, at = now) => ({ id, companyName: company, createdAt: at, fees: fees.computeFees(items, 'export') })
+  const total = list => { const m = fees.applyCompanyFees(list, t => t.fees); return list.reduce((s, t) => s + fees.feesTotal(m.get(t)), 0) }
+  assert.equal(total([mk('a', 'شركة مراعي الرافدين')]), 65500)
+  assert.equal(total([mk('a', 'شركة مراعي الرافدين'), mk('b', 'شركة مراعي الرافدين ')]), 125500)
+  assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي'), mk('c', 'مراعي')]), 185500)
+  assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي'), mk('c', 'وردة السناء')]), 191000)
+  assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي', '2026-12-20T09:00:00Z')]), 131000, 'a new day charges again')
+})
+
+test('recalc applies current prices to today transactions (manager only)', async () => {
+  const recalc = await api('settings/fees-recalc.post.ts')
+  for (const id of ['r1', 'r2']) await syncTx(CLERK({ body: { id, serial: id, createdAt: new Date().toISOString(), companyName: 'مراعي', direction: 'export', fees: [{ id: 'export_fee', name: 'رسم', amount: 65500 }] } }))
+  await assert.rejects(() => recalc(ARCH({ body: {} })), { statusCode: 403 })
+  assert.equal((await recalc(BOSS({ body: {} }))).changed, 2)
+  const a = (await build(BOSS({ body: { day: today } }))).archive
+  assert.equal(a.total, 125500)
 })
 
 test('mixed Arabic/number text keeps serials and dates intact', () => {

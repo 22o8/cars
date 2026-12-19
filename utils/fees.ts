@@ -1,12 +1,15 @@
 // بنود الحسابات: يضبطها مدير النظام، والنظام يحسب رسوم كل معاملة تلقائياً.
-// always: تُضاف لكل معاملة من النوع المحدد. optional: تُضاف فقط إذا عُلّمت للمعاملة (مثل رسوم شركة فحص).
+// always: تُضاف لكل معاملة (لكل سيارة) من النوع المحدد. optional: تُضاف فقط إذا عُلّمت للمعاملة (مثل رسوم شركة فحص).
+// per_company: تُضاف مرة واحدة لكل شركة في اليوم مهما كان عدد سياراتها (مثلاً 5,500 مع 60,000 لكل سيارة).
 
 export type FeeDirection = 'import' | 'export' | 'both'
-export interface FeeItem { id: string; name: string; amount: number; direction: FeeDirection; mode: 'always' | 'optional'; enabled: boolean }
-export interface TxFee { id: string; name: string; amount: number }
+export type FeeMode = 'always' | 'optional' | 'per_company'
+export interface FeeItem { id: string; name: string; amount: number; direction: FeeDirection; mode: FeeMode; enabled: boolean }
+export interface TxFee { id: string; name: string; amount: number; perCompany?: boolean; shared?: boolean }
 
 export const DEFAULT_FEE_ITEMS: FeeItem[] = [
-  { id: 'export_fee', name: 'رسم معاملة التصدير', amount: 65000, direction: 'export', mode: 'always', enabled: true }
+  { id: 'export_fee', name: 'رسم السيارة (تصدير)', amount: 60000, direction: 'export', mode: 'always', enabled: true },
+  { id: 'export_company_fee', name: 'رسم الشركة اليومي (تصدير)', amount: 5500, direction: 'export', mode: 'per_company', enabled: true }
 ]
 
 export function feeAppliesTo(item: FeeItem, direction: 'import' | 'export') {
@@ -16,12 +19,36 @@ export function feeAppliesTo(item: FeeItem, direction: 'import' | 'export') {
 /** رسوم معاملة: البنود الدائمة لنوعها + البنود الاختيارية المحددة لها. */
 export function computeFees(items: FeeItem[], direction: 'import' | 'export', optionalIds: string[] = []): TxFee[] {
   return items
-    .filter(i => feeAppliesTo(i, direction) && (i.mode === 'always' || optionalIds.includes(i.id)))
-    .map(i => ({ id: i.id, name: i.name, amount: Math.max(0, Math.round(Number(i.amount) || 0)) }))
+    .filter(i => feeAppliesTo(i, direction) && (i.mode !== 'optional' || optionalIds.includes(i.id)))
+    .map(i => ({ id: i.id, name: i.name, amount: Math.max(0, Math.round(Number(i.amount) || 0)), ...(i.mode === 'per_company' ? { perCompany: true } : {}) }))
 }
 
 export function feesTotal(fees: TxFee[] | undefined) {
-  return (fees || []).reduce((s, f) => s + (Number(f.amount) || 0), 0)
+  return (fees || []).reduce((s, f) => s + (f.shared ? 0 : Number(f.amount) || 0), 0)
+}
+
+const dayOf = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
+const normName = (s: string) => String(s || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
+/** مفتاح الشركة في يوم بغداد: كل سيارات نفس الشركة في نفس اليوم مجموعة واحدة. */
+export function companyDayKey(t: { companyName?: string; companyId?: string; createdAt?: string }) {
+  return `${dayOf(t.createdAt)}|${normName(t.companyName || '') || t.companyId || ''}`
+}
+
+/** الرسوم الفعلية: بند "مرة لكل شركة باليوم" يُحسب على أول معاملة للشركة في اليوم فقط،
+ *  وفي بقية معاملاتها يبقى ظاهراً بعلامة shared ولا يدخل المجموع. */
+export function applyCompanyFees<T extends { id?: string; serial?: string; createdAt?: string; companyName?: string; companyId?: string }>(txs: T[], feesOf: (t: T) => TxFee[]): Map<T, TxFee[]> {
+  const order = [...txs].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || String(a.serial || '').localeCompare(String(b.serial || ''), 'en', { numeric: true }))
+  const seen = new Set<string>(), out = new Map<T, TxFee[]>()
+  for (const t of order) {
+    const k = companyDayKey(t)
+    out.set(t, (feesOf(t) || []).map(f => {
+      if (!f.perCompany) return { ...f, shared: undefined }
+      const id = k + '|' + f.id
+      if (seen.has(id)) return { ...f, shared: true }
+      seen.add(id); return { ...f, shared: undefined }
+    }))
+  }
+  return out
 }
 
 export function sanitizeFeeItems(input: unknown): FeeItem[] {
@@ -35,7 +62,7 @@ export function sanitizeFeeItems(input: unknown): FeeItem[] {
       id, name: String(raw?.name || '').trim().slice(0, 80),
       amount: Math.max(0, Math.min(1_000_000_000, Math.round(Number(raw?.amount) || 0))),
       direction: (['import', 'export', 'both'].includes(raw?.direction) ? raw.direction : 'both') as FeeDirection,
-      mode: raw?.mode === 'optional' ? 'optional' : 'always',
+      mode: (raw?.mode === 'optional' || raw?.mode === 'per_company' ? raw.mode : 'always') as FeeMode,
       enabled: raw?.enabled !== false
     } as FeeItem
   }).filter(i => i.name)

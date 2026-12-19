@@ -54,7 +54,7 @@ export function useTransactions() {
       id: raw.id || rid('t_'), serial: raw.serial || '', createdAt: raw.createdAt || now(), updatedAt: raw.updatedAt || now(),
       companyId: raw.companyId || '', companyName: raw.companyName || '', companyCode: raw.companyCode || '',
       direction: raw.direction === 'export' ? 'export' : 'import',
-      fees: Array.isArray(raw.fees) ? raw.fees.map((f: any) => ({ id: String(f?.id || ''), name: String(f?.name || ''), amount: Number(f?.amount) || 0 })) : undefined,
+      fees: Array.isArray(raw.fees) ? raw.fees.map((f: any) => ({ id: String(f?.id || ''), name: String(f?.name || ''), amount: Number(f?.amount) || 0, ...(f?.perCompany ? { perCompany: true } : {}) })) : undefined,
       driverName: raw.driverName || '', vehicleNumber: raw.vehicleNumber || '', goods: raw.goods || '',
       unifiedProcedureNo: raw.unifiedProcedureNo || '', declarationNo: raw.declarationNo || '', notes: raw.notes || '',
       needsVeterinary: !!raw.needsVeterinary, needsAgriculture: !!raw.needsAgriculture,
