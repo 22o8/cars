@@ -55,20 +55,26 @@ test('daily archive builds a real PDF with documents, per tenant only', async ()
   await syncTx(CLERK({ body: { id: 't2', serial: '2026-00002', createdAt: '2020-01-01T00:00:00Z', companyName: 'قديمة', direction: 'import' } }))
   await assert.rejects(() => build(CLERK({ body: {} })), { statusCode: 403 })
   const { archive } = await build(ARCH({ body: { day: today } }))
+  const again = (await build(ARCH({ body: { day: today } }))).archive
+  assert.notEqual(again.fileId, archive.fileId, 'every save is a new file so browsers never serve a stale copy')
+  assert.equal(await readCloudFile(ev(), 'default', archive.fileId), null, 'previous file removed')
   assert.equal(archive.count, 1); assert.equal(archive.total, 65000); assert.equal(archive.attachmentsIncluded, 1)
-  const file = await readCloudFile(ev(), 'default', archive.fileId)
+  const file = await readCloudFile(ev(), 'default', again.fileId)
   const doc = await PDFDocument.load(file.bytes)
   assert.ok(doc.getPageCount() >= 4, 'summary + cover + manifest pages')
   assert.equal((await days(ARCH())).archives.length, 1)
   assert.equal((await days(B())).archives.length, 0, 'other tenant sees nothing')
-  assert.equal(await readCloudFile(ev(), (await accounts.getTenantByCode(ev(), 'BBB')).id, archive.fileId), null)
+  assert.equal(await readCloudFile(ev(), (await accounts.getTenantByCode(ev(), 'BBB')).id, again.fileId), null)
 })
 
-test('full export covers a date range', async () => {
+test('export makes a separate PDF per day', async () => {
   await syncTx(CLERK({ body: { id: 't1', serial: '1', createdAt: new Date().toISOString(), direction: 'export' } }))
   await syncTx(CLERK({ body: { id: 't2', serial: '2', createdAt: '2020-01-01T00:00:00Z', direction: 'export' } }))
-  assert.equal((await exp(ARCH({ body: {} }))).export.count, 2)
-  assert.equal((await exp(ARCH({ body: { from: today } }))).export.count, 1)
+  const all = (await exp(ARCH({ body: {} }))).export
+  assert.equal(all.count, 2); assert.equal(all.files.length, 2, 'one file per day, days never mixed')
+  assert.deepEqual(all.files.map(f => f.day), ['2020-01-01', today])
+  assert.ok(all.files.every(f => f.count === 1))
+  assert.equal((await exp(ARCH({ body: { from: today } }))).export.files.length, 1)
 })
 
 test('cron needs the secret and archives every active tenant', async () => {

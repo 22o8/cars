@@ -44,7 +44,8 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
   const bold = await doc.embedFont(await fontBytes('NotoNaskhArabic_700Bold.ttf'), { subset: false, features: NO_SHAPING })
   doc.setTitle(o.title); doc.setCreator('Tarabil')
 
-  const txs = [...o.transactions].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+  // ترتيب حسب التسلسل ثم وقت الإنشاء.
+  const txs = [...o.transactions].sort((a, b) => String(a.serial || '').localeCompare(String(b.serial || ''), 'en', { numeric: true }) || String(a.createdAt).localeCompare(String(b.createdAt)))
   const feeRows = txs.map(t => ({ t, fees: txFees(t, o.feeItems) }))
   const total = feeRows.reduce((s, r) => s + feesTotal(r.fees), 0)
 

@@ -37,13 +37,20 @@ async function download(a: any) {
   busy.value = a.fileId
   try { await downloadFile(a.fileId, a.name) } catch (e) { fail(e) } finally { busy.value = '' }
 }
+const exported = ref<any[]>([])
 async function exportAll() {
-  busy.value = 'export'
+  busy.value = 'export'; exported.value = []
   try {
     const r: any = await $fetch('/api/archive/export', { method: 'POST', body: { from: from.value, to: to.value } })
-    await downloadFile(r.export.fileId, r.export.name)
-    notify(`تم تصدير ${r.export.count} معاملة${r.export.attachmentsSkipped ? ` (لم يُضمّن ${r.export.attachmentsSkipped} مستند)` : ''}`)
+    exported.value = r.export.files
+    if (!r.export.files.length) notify('لا توجد معاملات في هذه الفترة')
+    else if (r.export.files.length === 1) await downloadFile(r.export.files[0].fileId, r.export.files[0].name)
+    else notify(`تم تجهيز ${r.export.files.length} ملف، ملف لكل يوم. نزّلها من القائمة.`)
   } catch (e) { fail(e) } finally { busy.value = '' }
+}
+async function downloadAllExports() {
+  for (const f of exported.value) { busy.value = f.fileId; try { await downloadFile(f.fileId, f.name) } catch (e) { fail(e); break } }
+  busy.value = ''
 }
 async function purge() {
   busy.value = 'purge'
@@ -93,11 +100,18 @@ const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : 
 
     <section class="card card-v2">
       <div class="section-title section-title-v2"><div><span class="eyebrow">تصدير</span><h2>تصدير المعاملات إلى PDF</h2></div></div>
-      <p class="arch-note">ملف واحد مرتب: ملخص الرسوم، جدول المعاملات، ثم مستندات وفواتير كل معاملة. اترك التاريخين فارغين لتصدير كل شيء.</p>
+      <p class="arch-note">ملف PDF مستقل لكل يوم، فلا تختلط معاملات تاريخين. كل ملف مرتب بالتسلسل: ملخص الرسوم، جدول المعاملات، ثم مستندات وفواتير كل معاملة. اترك التاريخين فارغين لتصدير كل الأيام (حتى 31 يوماً).</p>
       <div class="arch-export">
         <div class="field"><label>من تاريخ</label><input v-model="from" type="date" class="input"></div>
         <div class="field"><label>إلى تاريخ</label><input v-model="to" type="date" class="input"></div>
         <button class="btn primary" :disabled="!!busy" @click="exportAll">{{ busy === 'export' ? 'جاري التجهيز… قد يستغرق دقيقة' : 'تصدير PDF' }}</button>
+      </div>
+      <div v-if="exported.length" class="arch-days export-files">
+        <div v-for="f in exported" :key="f.fileId" class="arch-day">
+          <div><b>{{ f.day }}</b><small>{{ f.count }} معاملة · {{ formatIQD(f.total) }} · {{ size(f.size) }}</small></div>
+          <button class="btn primary mini" :disabled="!!busy" @click="download(f)">{{ busy === f.fileId ? 'جاري التنزيل…' : 'تنزيل PDF' }}</button>
+        </div>
+        <button v-if="exported.length > 1" class="btn" :disabled="!!busy" @click="downloadAllExports">تنزيل كل الملفات</button>
       </div>
     </section>
 
