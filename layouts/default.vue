@@ -33,6 +33,7 @@ const adminNav = [
   { to: '/asycuda', path: '/asycuda', label: 'الأسكودة', icon: 'A' },
   { to: '/archive', path: '/archive', label: 'الأرشفة', icon: '▣' },
   { to: '/settings/companies', path: '/settings/companies', label: 'الشركات', icon: '◫' },
+  { to: '/settings/fees', path: '/settings/fees', label: 'الحسابات', icon: '€' },
   { to: '/users', path: '/users', label: 'الموظفون', icon: '♙' }
 ]
 

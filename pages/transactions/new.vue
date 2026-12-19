@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Attachment, TransactionDirection } from '~/types'
 import { matchCompany } from '~/utils/companyMatch'
+import { feesTotal, formatIQD } from '~/utils/fees'
 
 const { companies, createMany, addCompany } = useTransactions()
 const { currentUser } = useAuth()
@@ -8,6 +9,10 @@ const { isAdmin, canSee } = useSession()
 const { saveFile, openFile } = useFileStore()
 const { splitIntoDocuments, scan } = useScanner()
 const router = useRouter()
+const fees = useFeeSettings()
+onMounted(() => { void fees.load(true) })
+const optionalFees = ref<string[]>([])
+const previewFees = computed(() => form.direction ? fees.feesFor(form.direction, optionalFees.value) : [])
 
 const mode = ref<'single' | 'batch'>('single')
 const toast = ref('')
@@ -58,6 +63,7 @@ async function addFilesToRow(row: Row, e: Event, doScan: boolean) {
         if (first) {
           if (first.driverName) row.driverName = first.driverName
           if (first.vehicleNumber) row.vehicleNumber = first.vehicleNumber
+          if ((first as any).goods && !row.goods) row.goods = (first as any).goods
           if (first.direction && !form.direction) form.direction = first.direction
           applyCompany(first.companyName)
           row.scanMsg = 'تمت القراءة. راجع الحقول قبل الإنشاء.'
@@ -91,14 +97,15 @@ function submit() {
     driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim(),
     unifiedProcedureNo: form.direction === 'import' ? form.unifiedProcedureNo : '', notes: form.notes,
     needsVeterinary: form.direction === 'import' && form.needsVeterinary, needsAgriculture: form.direction === 'import' && form.needsAgriculture,
-    attachments: r.files
+    attachments: r.files,
+    fees: fees.feesFor(form.direction as TransactionDirection, optionalFees.value)
   })))
   if (created.length === 1) router.push(`/transactions/${created[0]!.id}`)
   else { notify(`تم إنشاء ${created.length} معاملات`); router.push('/transactions') }
 }
 
 // ---------- سكنر جماعي ومسودات ----------
-interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; direction: TransactionDirection; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
 const drafts = ref<Draft[]>([])
 const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
@@ -131,7 +138,7 @@ async function batchUpload(e: Event) {
           let r: any = {}
           try { r = (await scan(d.blob, d.mime))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
           const company = r.companyName ? matchCompany(r.companyName, companies.value) : null
-          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', direction: r.direction || batchDirection.value, attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
           item.state = r.driverName || r.vehicleNumber ? 'ok' : 'err'
           if (item.state === 'ok') item.msg = [r.driverName, r.vehicleNumber].filter(Boolean).join(' · ')
           else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
@@ -150,7 +157,8 @@ async function createFromDraft(d: Draft) {
   if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
   if (!d.driverName.trim() || !d.vehicleNumber.trim()) return alert('أكمل اسم السائق ورقم السيارة')
   if (!d.attachment) return alert('المسودة بلا ملف مرفق')
-  createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: '',
+  await fees.load()
+  createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '', fees: fees.feesFor(d.direction),
     attachments: [{ ...d.attachment, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
   await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
   drafts.value = drafts.value.filter(x => x.id !== d.id)
@@ -222,6 +230,14 @@ function addDraftCompany(d: Draft) {
           <label :class="{checked:form.needsAgriculture}"><input v-model="form.needsAgriculture" type="checkbox"><span><b>فحص الزراعة</b><small>للبضائع الخاضعة للفحص الزراعي</small></span></label>
         </div>
       </template>
+      <template v-if="form.direction">
+        <div class="form-divider"></div>
+        <div class="form-section-head"><div><span>€</span><div><h2>الرسوم</h2><p>تُحسب تلقائياً من إعدادات الحسابات لكل معاملة.</p></div></div></div>
+        <div v-if="fees.optionalFor(form.direction).length" class="inspection-options">
+          <label v-for="f in fees.optionalFor(form.direction)" :key="f.id" :class="{checked: optionalFees.includes(f.id)}"><input v-model="optionalFees" type="checkbox" :value="f.id"><span><b>{{ f.name }}</b><small>{{ formatIQD(f.amount) }} — إذا كانت تنطبق على هذه المعاملة</small></span></label>
+        </div>
+        <div class="fee-preview"><span v-for="f in previewFees" :key="f.id">{{ f.name }}: <b>{{ formatIQD(f.amount) }}</b></span><strong>لكل معاملة: {{ formatIQD(feesTotal(previewFees)) }}<template v-if="rows.length > 1"> · المجموع: {{ formatIQD(feesTotal(previewFees) * rows.length) }}</template></strong></div>
+      </template>
       <div class="field notes-field"><label>ملاحظات <span>اختياري</span></label><textarea v-model="form.notes" class="input" rows="2"></textarea></div>
       <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn primary large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submit">{{ rows.length > 1 ? `إنشاء ${rows.length} معاملات` : 'إنشاء المعاملة' }}</button></div>
     </main>
@@ -247,6 +263,7 @@ function addDraftCompany(d: Draft) {
             <div class="field"><label>النوع</label><select v-model="d.direction" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="import">استيراد</option><option value="export">تصدير</option></select></div>
             <div class="field"><label>اسم السائق</label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
             <div class="field"><label>رقم السيارة</label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
+            <div class="field"><label>البضاعة</label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
           </div>
           <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
         </article>

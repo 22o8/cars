@@ -20,7 +20,7 @@ export function sanitizePages(input: unknown): PageKey[] {
 }
 
 /** صفحات لمدير النظام فقط ولا تُمنح للموظفين. */
-export const ADMIN_ONLY_PATHS = ['/users']
+export const ADMIN_ONLY_PATHS = ['/users', '/settings/fees']
 
 /** يحدد مفتاح الصلاحية المطلوب لمسار صفحة في الواجهة. */
 export function pageKeyForPath(path: string): PageKey | 'login' | 'admin' | null {

@@ -73,9 +73,11 @@ async function downloadMerged(tx:Transaction){const m=mergedFile(tx);if(m)await 
 <template>
 <section class="archive-page-v3">
   <header class="ops-header archive-header-v3">
-    <div><div class="eyebrow">إدارة السجلات</div><h1>الأرشفة</h1><p>استكمال ملف المعاملة، تثبيت القيم المالية، وتجميع مستندات الأقسام في PDF موحد.</p></div>
+    <div><div class="eyebrow">إدارة السجلات</div><h1>الأرشفة</h1><p>رسوم اليوم، الأرشيف اليومي التلقائي، تصدير PDF، واستكمال ملفات المعاملات.</p></div>
     <div class="archive-header-meta"><span>بانتظار الأرشفة</span><strong>{{pending.length}}</strong></div>
   </header>
+
+  <ArchiveCenter />
 
   <div class="archive-kpis-v3">
     <article><span>المعاملات المؤرشفة</span><strong>{{allArchived.length}}</strong><small>إجمالي السجل</small></article>

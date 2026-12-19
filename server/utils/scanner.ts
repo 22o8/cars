@@ -4,17 +4,18 @@ import type { H3Event } from 'h3'
 // المفتاح ANTHROPIC_API_KEY على الخادم فقط، ولا يصل للمتصفح.
 // الحقول المطلوبة فقط: شركة العميل، اسم السائق، رقم السيارة، والاتجاه إن كان مكتوباً.
 
-export interface ScannedTransaction { page: number; companyName: string; driverName: string; vehicleNumber: string; direction: 'import' | 'export' | '' }
+export interface ScannedTransaction { page: number; companyName: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | '' }
 
 const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غالباً منافيست أو وصل نقل). قد يحتوي على أكثر من صفحة، وكل صفحة معاملة مستقلة.
 استخرج من كل صفحة فقط:
 - companyName: اسم شركة العميل، وهو "المرسل" في منافيست التصدير، أو المستورد في معاملة الاستيراد. انسخه كما هو مكتوب.
 - driverName: اسم السائق.
 - vehicleNumber: رقم المركبة أو العجلة مع المحافظة إن وجدت، مثل "29181 أربيل".
+- goods: وصف البضاعة المحملة (المحتويات) باختصار كما هو مكتوب.
 - direction: "export" إذا ظهر "تصدير" أو "Manifest of Issue"، و"import" إذا ظهر "استيراد"، وإلا "".
 لا تخمّن: أي حقل غير مقروء بوضوح اتركه "".
 أعد JSON فقط بدون أي نص آخر بهذا الشكل:
-{"transactions":[{"page":1,"companyName":"","driverName":"","vehicleNumber":"","direction":""}]}`
+{"transactions":[{"page":1,"companyName":"","driverName":"","vehicleNumber":"","goods":"","direction":""}]}`
 
 export async function scanDocument(event: H3Event, base64: string, mime: string): Promise<ScannedTransaction[]> {
   const cfg = useRuntimeConfig(event) as any
@@ -53,6 +54,7 @@ export function parseScan(text: string): ScannedTransaction[] {
     companyName: clean(t?.companyName, 200),
     driverName: clean(t?.driverName, 120),
     vehicleNumber: clean(t?.vehicleNumber, 60),
+    goods: clean(t?.goods, 200),
     direction: t?.direction === 'export' || t?.direction === 'import' ? t.direction : ''
   }))
 }

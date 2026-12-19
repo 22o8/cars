@@ -1,0 +1,119 @@
+<script setup lang="ts">
+// مركز الأرشيف v2: رسوم اليوم، الأرشيف اليومي التلقائي، تصدير PDF كامل، وتصفية الأرشيف.
+import type { Transaction } from '~/types'
+import { feesTotal, formatIQD, type TxFee } from '~/utils/fees'
+import { directionLabel } from '~/utils/stages'
+
+const { transactions, refreshCloud } = useTransactions()
+const { isAdmin } = useSession()
+const { downloadFile } = useFileStore()
+const fees = useFeeSettings()
+const busy = ref(''), toast = ref(''), error = ref('')
+const archives = ref<any[]>([])
+const from = ref(''), to = ref('')
+const purgeOpen = ref(false), purgeWord = ref('')
+
+const baghdadDay = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
+const today = computed(() => baghdadDay())
+function txFees(t: Transaction): TxFee[] { return Array.isArray(t.fees) ? t.fees : fees.feesFor(t.direction === 'export' ? 'export' : 'import') }
+const todayList = computed(() => transactions.value.filter(t => baghdadDay(t.createdAt) === today.value).sort((a, b) => a.createdAt.localeCompare(b.createdAt)))
+const todayTotal = computed(() => todayList.value.reduce((s, t) => s + feesTotal(txFees(t)), 0))
+const todayBreakdown = computed(() => {
+  const m = new Map<string, { name: string; count: number; sum: number }>()
+  for (const t of todayList.value) for (const f of txFees(t)) { const e = m.get(f.name) || { name: f.name, count: 0, sum: 0 }; e.count++; e.sum += f.amount; m.set(f.name, e) }
+  return [...m.values()]
+})
+
+function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 3200) }
+function fail(e: any) { error.value = e?.data?.statusMessage || 'تعذرت العملية'; setTimeout(() => error.value = '', 6000) }
+async function loadArchives() { try { archives.value = ((await $fetch('/api/archive/days', { cache: 'no-store' as any })) as any).archives } catch {} }
+onMounted(() => { void fees.load(); void loadArchives() })
+
+async function buildToday() {
+  busy.value = 'today'
+  try { await $fetch('/api/archive/build', { method: 'POST', body: { day: today.value } }); await loadArchives(); notify('تم حفظ أرشيف اليوم في السحابة') } catch (e) { fail(e) } finally { busy.value = '' }
+}
+async function download(a: any) {
+  busy.value = a.fileId
+  try { await downloadFile(a.fileId, a.name) } catch (e) { fail(e) } finally { busy.value = '' }
+}
+async function exportAll() {
+  busy.value = 'export'
+  try {
+    const r: any = await $fetch('/api/archive/export', { method: 'POST', body: { from: from.value, to: to.value } })
+    await downloadFile(r.export.fileId, r.export.name)
+    notify(`تم تصدير ${r.export.count} معاملة${r.export.attachmentsSkipped ? ` (لم يُضمّن ${r.export.attachmentsSkipped} مستند)` : ''}`)
+  } catch (e) { fail(e) } finally { busy.value = '' }
+}
+async function purge() {
+  busy.value = 'purge'
+  try {
+    const r: any = await $fetch('/api/archive/purge', { method: 'POST', body: { confirm: purgeWord.value } })
+    purgeOpen.value = false; purgeWord.value = ''
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith('tarabil.customs.')) localStorage.removeItem(k) } catch {}
+    transactions.value = []
+    await refreshCloud()
+    notify(`تمت التصفية: حُذفت ${r.transactions} معاملة و${r.files} مستند`)
+  } catch (e) { fail(e) } finally { busy.value = '' }
+}
+const size = (n: number) => n > 1048576 ? `${(n / 1048576).toFixed(1)} م.ب` : `${Math.max(1, Math.round(n / 1024))} ك.ب`
+</script>
+
+<template>
+  <div class="archive-center">
+    <div v-if="error" class="notice danger notice-v2">{{ error }}</div>
+
+    <section class="card card-v2">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">اليوم {{ today }}</span><h2>معاملات اليوم ورسومها</h2></div>
+        <div class="right-actions"><button class="btn" :disabled="!!busy" @click="buildToday">{{ busy === 'today' ? 'جاري الحفظ…' : 'حفظ أرشيف اليوم الآن' }}</button></div></div>
+      <div class="ops-chips"><span>معاملات اليوم <b>{{ todayList.length }}</b></span><span>رسوم اليوم <b>{{ formatIQD(todayTotal) }}</b></span><span v-for="b in todayBreakdown" :key="b.name">{{ b.name }}: {{ b.count }} × = <b>{{ formatIQD(b.sum) }}</b></span></div>
+      <div class="arch-list">
+        <div v-for="t in todayList" :key="t.id" class="arch-row">
+          <div><b>{{ t.serial }}</b> <span class="dir-badge" :class="t.direction">{{ directionLabel(t.direction) }}</span><small>{{ t.companyName }}</small></div>
+          <div><small>السائق</small>{{ t.driverName || '—' }}</div>
+          <div><small>السيارة</small>{{ t.vehicleNumber || '—' }}</div>
+          <div><small>البضاعة</small>{{ t.goods || '—' }}</div>
+          <div><small>الرسوم</small><b>{{ formatIQD(feesTotal(txFees(t))) }}</b></div>
+        </div>
+        <div v-if="!todayList.length" class="empty-state compact"><b>لا توجد معاملات اليوم بعد</b></div>
+      </div>
+    </section>
+
+    <section class="card card-v2">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">يُحفظ تلقائياً كل 24 ساعة</span><h2>الأرشيف اليومي في السحابة</h2></div></div>
+      <p class="arch-note">كل يوم عند منتصف الليل يُحفظ ملف PDF فيه معاملات اليوم وبياناتها ورسومها ومستنداتها. يبقى في السحابة 45 يوماً؛ نزّله على جهازك.</p>
+      <div class="arch-days">
+        <div v-for="a in archives" :key="a.day" class="arch-day">
+          <div><b>{{ a.day }}</b><small>{{ a.count }} معاملة · {{ formatIQD(a.total) }} · {{ size(a.size) }}{{ a.attachmentsSkipped ? ` · ${a.attachmentsSkipped} مستند غير مضمّن` : '' }}</small></div>
+          <button class="btn primary mini" :disabled="!!busy" @click="download(a)">{{ busy === a.fileId ? 'جاري التنزيل…' : 'تنزيل PDF' }}</button>
+        </div>
+        <div v-if="!archives.length" class="empty-state compact"><b>لا يوجد أرشيف يومي بعد</b><span>يُنشأ تلقائياً بعد منتصف الليل، أو اضغط "حفظ أرشيف اليوم الآن".</span></div>
+      </div>
+    </section>
+
+    <section class="card card-v2">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">تصدير</span><h2>تصدير المعاملات إلى PDF</h2></div></div>
+      <p class="arch-note">ملف واحد مرتب: ملخص الرسوم، جدول المعاملات، ثم مستندات وفواتير كل معاملة. اترك التاريخين فارغين لتصدير كل شيء.</p>
+      <div class="arch-export">
+        <div class="field"><label>من تاريخ</label><input v-model="from" type="date" class="input"></div>
+        <div class="field"><label>إلى تاريخ</label><input v-model="to" type="date" class="input"></div>
+        <button class="btn primary" :disabled="!!busy" @click="exportAll">{{ busy === 'export' ? 'جاري التجهيز… قد يستغرق دقيقة' : 'تصدير PDF' }}</button>
+      </div>
+    </section>
+
+    <section v-if="isAdmin" class="card card-v2 danger-zone">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">مدير النظام</span><h2>تصفية الأرشيف</h2></div><button class="btn danger" @click="purgeOpen = true">تصفية الأرشيف</button></div>
+      <p class="arch-note">تحذف كل المعاملات ومستنداتها ومسوداتها ويبدأ النظام من جديد. تبقى الشركات والموظفون والحسابات والأرشيف اليومي. صدّر PDF قبلها.</p>
+    </section>
+
+    <div v-if="purgeOpen" class="modal-backdrop" @click.self="purgeOpen = false">
+      <div class="modal">
+        <h3>تصفية الأرشيف نهائياً؟</h3>
+        <p class="arch-note">سيتم حذف <b>{{ transactions.length }}</b> معاملة وكل مستنداتها من السحابة. لا يمكن التراجع. تأكد أنك نزّلت ملف التصدير.</p>
+        <div class="field"><label>اكتب كلمة <b>تصفية</b> للتأكيد</label><input v-model="purgeWord" class="input"></div>
+        <div class="modal-actions"><button class="btn ghost" @click="purgeOpen = false">إلغاء</button><button class="btn danger" :disabled="purgeWord.trim() !== 'تصفية' || busy === 'purge'" @click="purge">{{ busy === 'purge' ? 'جاري الحذف…' : 'حذف كل شيء' }}</button></div>
+      </div>
+    </div>
+    <div v-if="toast" class="toast">{{ toast }}</div>
+  </div>
+</template>

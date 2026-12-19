@@ -34,6 +34,8 @@ export interface Transaction {
   companyCode: string
   /** استيراد أو تصدير. المعاملات القديمة تُعامل كاستيراد. */
   direction: TransactionDirection
+  /** الرسوم المحسوبة وقت الإنشاء حسب إعدادات الحسابات (لا تتغير إذا تغيرت الأسعار لاحقاً). */
+  fees?: { id: string; name: string; amount: number }[]
   driverName: string
   vehicleNumber: string
   goods: string

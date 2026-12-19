@@ -35,6 +35,8 @@ export default defineNuxtConfig({
     // إشعارات الهاتف: اختيارية؛ بدونها تُنشأ المفاتيح تلقائياً وتُحفظ في Redis.
     vapidPublicKey: process.env.TARABIL_VAPID_PUBLIC_KEY || '',
     vapidPrivateKey: process.env.TARABIL_VAPID_PRIVATE_KEY || '',
+    // سر Vercel Cron للأرشيف اليومي.
+    cronSecret: process.env.CRON_SECRET || '',
     vapidSubject: process.env.TARABIL_VAPID_SUBJECT || 'mailto:admin@example.com',
     // للتطوير المحلي على http فقط؛ لا تضبطه على Vercel.
     sessionCookieInsecure: process.env.TARABIL_SESSION_COOKIE_INSECURE === '1',

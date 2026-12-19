@@ -408,3 +408,23 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .create-form-card .field{min-width:0}.create-form-card select.input,.create-form-card .input{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
 @media(max-width:760px){.queue-tabs{max-width:100%;flex-wrap:wrap;overflow:visible}.main{overflow-x:clip}}
 @media(max-width:760px){.create-header>.btn{display:none}}
+.fee-preview{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px dashed var(--line);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--muted)}
+.fee-preview strong{color:var(--text);margin-inline-start:auto}
+.fee-list{display:grid;gap:10px}
+.fee-item{display:grid;grid-template-columns:90px minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr) auto;gap:10px;align-items:end;padding:14px}
+.fee-item.off{opacity:.6}.fee-item .field{min-width:0}.fee-item .input{width:100%;min-width:0}
+.fee-enabled{display:flex;gap:6px;align-items:center;font-size:12px;font-weight:700;align-self:center}
+.fee-note{font-size:11px;color:var(--muted);margin-top:12px}
+@media(max-width:900px){.fee-item{grid-template-columns:1fr 1fr}.fee-item .field:nth-of-type(1){grid-column:1/-1}.fee-item>.btn{grid-column:1/-1}}
+/* v2: مركز الأرشيف */
+.archive-center{display:grid;gap:14px;margin-bottom:16px}
+.arch-note{font-size:12px;color:var(--muted);line-height:1.7;margin:0 0 12px}
+.arch-list,.arch-days{display:grid;gap:8px}
+.arch-row{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr)) minmax(0,.8fr);gap:10px;align-items:center;border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:12px}
+.arch-row small{display:block;color:var(--muted);font-size:10px}
+.arch-day{display:flex;justify-content:space-between;align-items:center;gap:10px;border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+.arch-day small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.arch-export{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.arch-export .field{min-width:150px}
+.danger-zone{border-color:#efb8b3}
+@media(max-width:760px){.arch-row{grid-template-columns:1fr 1fr}.arch-row>div:first-child{grid-column:1/-1}.arch-export{display:grid;grid-template-columns:1fr 1fr}.arch-export .btn{grid-column:1/-1}.arch-day{flex-wrap:wrap}}
+.fee-toggles{display:grid;gap:6px;margin-top:10px;font-size:12px}.fee-toggles label{display:flex;gap:6px;align-items:center}
