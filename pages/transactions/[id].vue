@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { delayInfo, formatDelay } from '~/utils/delay'
 import { stageLabel, directionLabel } from '~/utils/stages'
 import { applyCompanyFees, companyDayKey, displayFees, feesTotal, formatIQD, type TxFee } from '~/utils/fees'
 import { UNLOADING_STAGE_KEYS } from '~/composables/useUnloading'
@@ -24,6 +25,8 @@ function block(){if(!tx.value||!current.value)return;if(!note.value.trim())retur
 function resolve(){if(!tx.value||!current.value)return;resolveProblem(tx.value,current.value.key,note.value);note.value='';notify('تم حل المشكلة')}
 function undo(){if(!tx.value||!current.value)return;if(!confirm(`إلغاء إنجاز ${current.value.label}؟`))return;setStage(tx.value,current.value.key,'pending',note.value);note.value=''}
 async function uploadScan(e:Event){if(!tx.value)return;const input=e.target as HTMLInputElement;const files=Array.from(input.files||[]);if(!files.length)return;tx.value.attachments=tx.value.attachments.filter(a=>a.category!=='merged');for(const f of files){const id='file_'+crypto.randomUUID();await saveFile(id,f);tx.value.attachments.push({id,name:f.name,mime:f.type,size:f.size,category:'archive-scan',stageKey:'archive',createdAt:new Date().toISOString(),uploadedBy:currentUser.value.name})}update(tx.value,`رفع سكنر الأرشفة (${files.length} ملف)`);input.value='';notify('تم رفع السكنر')}
+const nowTick=ref(Date.now());let tickT:any;onMounted(()=>{tickT=setInterval(()=>nowTick.value=Date.now(),30000)});onBeforeUnmount(()=>clearInterval(tickT))
+const lateInfo=computed(()=>{if(!tx.value)return null;const d=delayInfo(tx.value,nowTick.value);return d?.late?d:null})
 const feeCfg=useFeeSettings(); onMounted(()=>{void feeCfg.load()})
 const rawFees=(t:any):TxFee[]=>t.fees||feeCfg.feesFor(t.direction==='export'?'export':'import')
 // رسم الشركة اليومي: يُحسب على أول سيارة للشركة في اليوم فقط.
@@ -63,6 +66,7 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
 
 <template>
 <section v-if="tx" class="tx-detail-page">
+  <div v-if="lateInfo" class="notice notice-v2 late-notice">متأخرة {{formatDelay(lateInfo.minutes)}} في مرحلة {{lateInfo.stageLabel}} — أنجز المرحلة حتى يُعاد العدّ من الصفر.</div>
   <header class="tx-detail-header">
     <div class="tx-title-block"><NuxtLink to="/transactions" class="back-link">← ساحة العمل</NuxtLink><div class="eyebrow">ملف المعاملة</div><h1>{{tx.serial}}</h1><p>{{tx.companyName}} · {{tx.vehicleNumber}} · <span class="dir-badge" :class="tx.direction">{{directionLabel(tx.direction)}}</span></p></div>
     <div class="tx-header-actions"><button class="btn ghost" @click="saveBasics">حفظ التعديلات</button><span class="updated-caption">آخر تحديث {{new Date(tx.updatedAt).toLocaleString('ar-IQ')}}</span></div>

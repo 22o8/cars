@@ -34,6 +34,8 @@ export function installFakeRedis(config) {
       case 'LPUSH': { const l = store.get(key) || []; l.unshift(...args.map(String)); store.set(key, l); result = l.length; break }
       case 'LTRIM': store.set(key, (store.get(key) || []).slice(Number(args[0]), Number(args[1]) + 1)); result = 'OK'; break
       case 'LRANGE': result = (store.get(key) || []).slice(Number(args[0]), Number(args[1]) + 1); break
+      case 'SADD': { const s = store.get(key) instanceof Set ? store.get(key) : new Set(); let n = 0; for (const a of args) if (!s.has(String(a))) { s.add(String(a)); n++ } store.set(key, s); result = n; break }
+      case 'SCARD': { const s = store.get(key); result = s instanceof Set ? s.size : 0; break }
       case 'LREM': { const l = store.get(key) || []; const v = String(args[1]); const n = l.filter(x => String(x) !== v); result = l.length - n.length; store.set(key, n); break }
       case 'PING': result = 'PONG'; break
       case 'EVAL': {

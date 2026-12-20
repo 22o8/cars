@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { delayInfo, formatDelay } from '~/utils/delay'
 // ساحة العمل v2: أسماء الشركات فقط ← معاملات الشركة قيد التخليص ← سهم المراحل ← إنجاز الكل أو المحدد.
 import type { Transaction } from '~/types'
 import { workStagesFor, directionLabel } from '~/utils/stages'
@@ -6,6 +7,9 @@ import { normalizeArabic } from '~/utils/companyMatch'
 
 const route = useRoute(); const router = useRouter()
 const { transactions, companies, completeMany, isFinished, blockedStage } = useTransactions()
+const nowTick = ref(Date.now()); let tickTimer: any
+onMounted(() => { tickTimer = setInterval(() => nowTick.value = Date.now(), 30000) }); onBeforeUnmount(() => clearInterval(tickTimer))
+const late = (t: Transaction) => { const d = delayInfo(t, nowTick.value); return d?.late ? d : null }
 const unloading = useUnloading()
 const uploading = ref('')
 async function uploadUnloading(t: Transaction, e: Event) {
@@ -91,7 +95,7 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
     <section class="company-cards">
       <button v-for="g in groups" :key="g.key" type="button" class="company-card" @click="selectCompany(g.key)">
         <div class="co-avatar">{{ g.name.replace(/^شركة\s*/, '').slice(0, 1) }}</div>
-        <div class="company-card-main"><b>{{ g.name }}</b><small><span v-if="count(g,'import')">استيراد {{ count(g,'import') }}</span><span v-if="count(g,'export')">تصدير {{ count(g,'export') }}</span><span v-if="g.list.some(t=>blockedStage(t))" class="tenant-off">فيها مشكلة</span></small></div>
+        <div class="company-card-main"><b>{{ g.name }}</b><small><span v-if="count(g,'import')">استيراد {{ count(g,'import') }}</span><span v-if="count(g,'export')">تصدير {{ count(g,'export') }}</span><span v-if="g.list.some(t=>blockedStage(t))" class="tenant-off">فيها مشكلة</span><span v-if="g.list.some(t=>late(t))" class="late-pill">متأخرة {{ g.list.filter(t=>late(t)).length }}</span></small></div>
         <div class="company-card-count"><strong>{{ g.list.length }}</strong><small>جارية</small></div>
         <span class="company-card-go">‹</span>
       </button>
@@ -135,6 +139,7 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
           <div class="clear-main">
             <div class="tx-line"><b>{{ t.serial }}</b><span class="dir-badge" :class="t.direction">{{ directionLabel(t.direction) }}</span><span class="file-count-pill" title="المراحل المنجزة">{{ progress(t) }}</span></div>
             <small>{{ t.driverName }} · {{ t.vehicleNumber }}</small>
+            <small v-if="late(t)" class="late-line">متأخرة {{ formatDelay(late(t)!.minutes) }} في مرحلة {{ late(t)!.stageLabel }}</small>
             <small v-if="blockedStage(t)" class="problem-line">⚠ مشكلة في {{ blockedStage(t)!.label }}: {{ blockedStage(t)!.note }}</small>
           </div>
           <label class="btn ghost mini unload-btn" :class="{disabled: uploading === t.id}" title="صور محتويات التفريغ (اختياري)">{{ uploading === t.id ? 'جاري الرفع…' : `صور التفريغ${unloading.photos(t).length ? ` (${unloading.photos(t).length})` : ''}` }}<input type="file" accept="image/*,application/pdf" multiple hidden :disabled="uploading === t.id" @change="uploadUnloading(t, $event)"></label>

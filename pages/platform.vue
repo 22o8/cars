@@ -36,7 +36,23 @@ async function load() {
     for (const m of t.managers) mgrEdit[m.id] = { displayName: m.displayName, username: m.username, password: '' }
   }
 }
+// المحاسبة: معاملات كل شركة منذ آخر تسديد × سعر المعاملة.
+interface BillRow { id: string; name: string; code: string; active: boolean; managers: string[]; startedAt: string; price: number; count: number; total: number; paid: boolean; history: { from: string; to: string; count: number; price: number; total: number; paidAt: string; paidBy: string }[] }
+const bills = ref<BillRow[]>([])
+const priceEdit = reactive<Record<string, number>>({})
+const histOpen = reactive<Record<string, boolean>>({})
+const iqd = (n: number) => new Intl.NumberFormat('en-US').format(Math.round(Number(n) || 0)) + ' د.ع'
+const dateAr = (s: string) => s ? new Date(s).toLocaleDateString('ar-IQ', { year: 'numeric', month: 'long', day: 'numeric' }) : ''
+async function loadBills() {
+  const r: any = await $fetch('/api/admin/billing', { cache: 'no-store' as any })
+  bills.value = r.tenants
+  for (const b of r.tenants) priceEdit[b.id] = b.price
+}
+const billTotal = computed(() => bills.value.reduce((s, b) => s + b.total, 0))
+const savePrice = (b: BillRow) => run(async () => { await $fetch(`/api/admin/billing/${b.id}`, { method: 'POST', body: { action: 'price', price: priceEdit[b.id] } }); await loadBills(); notify('تم حفظ سعر المعاملة') })
+const markPaid = (b: BillRow) => { if (!confirm(`تأكيد تسديد "${b.name}": ${b.count} معاملة = ${iqd(b.total)}؟\nيبدأ العدّ من الصفر بعد التأكيد.`)) return; return run(async () => { await $fetch(`/api/admin/billing/${b.id}`, { method: 'POST', body: { action: 'paid' } }); await loadBills(); notify('تم تسجيل التسديد وبدأ العدّ من الصفر') }) }
 onMounted(() => run(load))
+onMounted(() => run(loadBills))
 const shown = computed(() => tenants.value.filter(t => !q.value || (t.name + ' ' + t.code).toLowerCase().includes(q.value.toLowerCase())))
 const totals = computed(() => ({ tenants: tenants.value.length, managers: tenants.value.reduce((s, t) => s + t.managers.length, 0), employees: tenants.value.reduce((s, t) => s + t.employees, 0), tx: tenants.value.reduce((s, t) => s + t.transactions, 0) }))
 
@@ -89,6 +105,25 @@ const createTenant = () => run(async () => {
     <section class="card card-v2 plat-settings">
       <div><b>صفحة رقم الإجراء الموحد</b><small>{{ settings.unifiedMaintenance ? 'تحت الصيانة: مخفية عن الجميع ويظهر لمن يفتحها "تحت الصيانة"' : 'تعمل وتظهر لمن لديه صلاحيتها' }}</small></div>
       <button class="switch" :class="{ on: !settings.unifiedMaintenance }" :disabled="busy" @click="toggleMaintenance"><span></span></button>
+    </section>
+
+    <section class="card card-v2">
+      <div class="section-title section-title-v2"><div><span class="eyebrow">المحاسبة</span><h2>حسابات المدراء</h2></div><div class="ops-chips"><span>المجموع غير المسدد <b>{{ iqd(billTotal) }}</b></span></div></div>
+      <div class="bill-list">
+        <article v-for="b in bills" :key="b.id" class="bill-row" :class="{ off: !b.active }">
+          <div class="bill-who"><b>{{ b.name }}</b><small>{{ b.managers.join('، ') || 'بلا مدير' }} · {{ b.code }}</small><small>منذ {{ dateAr(b.startedAt) }}</small></div>
+          <div class="bill-num"><small>المعاملات</small><b>{{ b.count }}</b></div>
+          <div class="bill-num"><small>سعر المعاملة</small><span class="bill-price"><input v-model.number="priceEdit[b.id]" class="input compact ltr-field" type="number" min="0" step="250"><button v-if="priceEdit[b.id] !== b.price" class="btn primary mini" :disabled="busy" @click="savePrice(b)">حفظ</button></span></div>
+          <div class="bill-num"><small>المجموع</small><b>{{ iqd(b.total) }}</b></div>
+          <div class="bill-state"><span class="pill" :class="b.paid ? 'paid' : 'unpaid'">{{ b.paid ? 'مسدد' : 'غير مسدد' }}</span>
+            <button class="btn primary mini" :disabled="busy || !b.count" @click="markPaid(b)">تم التسديد</button>
+            <button v-if="b.history.length" class="btn ghost mini" @click="histOpen[b.id] = !histOpen[b.id]">السجل</button></div>
+          <div v-if="histOpen[b.id]" class="bill-history">
+            <div v-for="h in b.history" :key="h.paidAt"><span>{{ dateAr(h.from) }} ← {{ dateAr(h.to) }}</span><span>{{ h.count }} معاملة × {{ iqd(h.price) }}</span><b>{{ iqd(h.total) }}</b><small>سُدد {{ dateAr(h.paidAt) }}</small></div>
+          </div>
+        </article>
+        <div v-if="!bills.length" class="file-missing">لا توجد شركات تخليص</div>
+      </div>
     </section>
 
     <section class="card card-v2">

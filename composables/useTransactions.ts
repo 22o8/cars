@@ -39,7 +39,7 @@ export function useTransactions() {
     return fresh.map((s, index) => {
       const prev: any = byKey.get(s.key)
       // 'active' من النظام القديم تعني غير منجزة؛ لا يوجد ترتيب إجباري الآن.
-      if (prev) return { ...s, status: prev.status === 'active' ? 'pending' : prev.status, completedAt: prev.completedAt, completedBy: prev.completedBy, note: prev.note }
+      if (prev) return { ...s, status: prev.status === 'active' ? 'pending' : prev.status, completedAt: prev.completedAt, completedBy: prev.completedBy, note: prev.note, ...(prev.resolvedAt ? { resolvedAt: prev.resolvedAt } : {}) }
       const laterKeys = fresh.slice(index + 1).map(x => x.key)
       const passed = old.some((x: any) => laterKeys.includes(x.key) && ['active','done','blocked'].includes(x.status))
       return passed ? { ...s, status: 'done', completedAt: rawDateFromOld(old), completedBy: 'ترحيل النظام' } : s
@@ -250,7 +250,7 @@ export function useTransactions() {
 
   function resolveProblem(tx: Transaction, key: string, note = '') {
     const stage = tx.stages.find(s => s.key === key); if (!stage || stage.status !== 'blocked') return
-    stage.status = 'pending'; stage.note = note
+    stage.status = 'pending'; stage.note = note; (stage as any).resolvedAt = now()
     addActivity(tx, `حل المشكلة في مرحلة: ${stage.label}`, note)
     tx.updatedAt = now(); saveLocal(); void pushTransaction(tx)
   }

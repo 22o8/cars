@@ -512,3 +512,19 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .field.needs-review label::after{content:'راجعه مع المستند';margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#a87400;background:#fff1c2;border-radius:6px;padding:1px 6px}
 [data-theme=dark] .field.needs-review .input,.dark .field.needs-review .input{background:#3a2f0f;color:inherit}
 .auto-fixed{margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#0b6e69;background:#dff3f1;border-radius:6px;padding:1px 6px;cursor:help}
+/* v2: تأخير المعاملات */
+.late-line{display:block;color:#b45309;font-weight:700;font-size:11.5px;margin-top:2px}
+.late-pill{background:#fef3c7;color:#92400e;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700}
+.late-notice{background:#fffbeb;border:1px solid #f59e0b;color:#92400e;font-weight:600;margin-bottom:10px}
+/* v2: المحاسبة في لوحة الإدارة */
+.bill-list{display:grid;gap:10px}
+.bill-row{display:grid;grid-template-columns:minmax(180px,1.6fr) .6fr 1fr .9fr auto;gap:12px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card)}
+.bill-row.off{opacity:.6}
+.bill-who b{display:block}.bill-who small{display:block;color:var(--muted);font-size:11.5px}
+.bill-num small{display:block;color:var(--muted);font-size:11px}.bill-num b{font-size:16px}
+.bill-price{display:flex;gap:6px;align-items:center}.bill-price .input{width:110px}
+.bill-state{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.pill.paid{background:#dcfce7;color:#166534}.pill.unpaid{background:#fee2e2;color:#991b1b}
+.bill-history{grid-column:1/-1;display:grid;gap:6px;border-top:1px dashed var(--line);padding-top:8px}
+.bill-history div{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}.bill-history b{color:var(--text)}
+@media(max-width:860px){.bill-row{grid-template-columns:1fr 1fr}.bill-who,.bill-state{grid-column:1/-1}.bill-state{justify-content:flex-start}}

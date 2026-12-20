@@ -16,7 +16,7 @@ export interface Attachment {
   uploadedBy: string
 }
 export interface Activity { id: string; at: string; userId: string; userName: string; action: string; details?: string }
-export interface StageEntry { key: string; label: string; status: StageStatus; completedAt?: string; completedBy?: string; note?: string }
+export interface StageEntry { key: string; label: string; status: StageStatus; completedAt?: string; completedBy?: string; note?: string; resolvedAt?: string }
 
 export interface Finance {
   invoiceValue: number
