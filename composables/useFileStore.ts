@@ -118,13 +118,32 @@ export function useFileStore() {
     return await downloadCloud(id)
   }
 
+  /** فتح المستند في نافذة جديدة. النافذة تُفتح فوراً عند الضغط (قبل تحميل الملف)
+   *  حتى لا يمنعها المتصفح كنافذة منبثقة، ثم يُعرض فيها الملف بعد تحميله. */
   async function openFile(id: string) {
-    const file = await getFile(id)
-    if (!file) return false
-    const url = URL.createObjectURL(file)
-    window.open(url, '_blank')
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    let win: Window | null = null
+    try {
+      win = window.open('', '_blank')
+      if (win) { win.document.title = 'جاري فتح المستند…'; win.document.body.innerHTML = '<p style="font-family:system-ui;direction:rtl;padding:24px;color:#555">جاري فتح المستند…</p>' }
+    } catch { win = null }
+    const file = await getFile(id).catch(() => undefined)
+    if (!file) {
+      try { win?.close() } catch {}
+      alert('تعذر فتح المستند. تأكد من الاتصال وحاول مرة أخرى.')
+      return false
+    }
+    const blob = file.type && file.type !== 'application/octet-stream' ? file : new Blob([file], { type: sniffType(new Uint8Array(await file.slice(0, 8).arrayBuffer())) })
+    const url = URL.createObjectURL(blob)
+    if (win && !win.closed) win.location.href = url
+    else { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove() }
+    setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000)
     return true
+  }
+  function sniffType(b: Uint8Array) {
+    if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return 'application/pdf'
+    if (b[0] === 0x89 && b[1] === 0x50) return 'image/png'
+    if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg'
+    return 'application/octet-stream'
   }
 
   async function downloadFile(id: string, filename: string) {
