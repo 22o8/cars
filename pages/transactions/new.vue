@@ -28,9 +28,9 @@ const toast = ref('')
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 2800) }
 
 // ---------- معاملة واحدة / عدد معاملات لنفس الشركة ----------
-interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string }
+interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string; uncertain: string[] }
 let rowSeq = 0
-const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '' })
+const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '', uncertain: [] })
 const form = reactive({ companyId: '', direction: '' as '' | TransactionDirection, unifiedProcedureNo: '', notes: '', needsVeterinary: false, needsAgriculture: false })
 const rows = ref<Row[]>([newRow()])
 const count = ref(1)
@@ -50,9 +50,15 @@ async function attach(blob: Blob, name: string, mime: string): Promise<Attachmen
   return { id, name, mime, size: blob.size, category: 'transaction-doc', stageKey: 'created', createdAt: new Date().toISOString(), uploadedBy: currentUser.value.name }
 }
 
-function applyCompany(name: string) {
-  if (!name) return
-  const m = matchCompany(name, companies.value)
+/** الشركة: الاسم المطابق من قائمة الشركات (يعيده القارئ حرفياً) أولاً، ثم المطابقة التقريبية. */
+function findCompany(matched?: string, read?: string) {
+  const exact = matched ? companies.value.find(c => c.name.trim() === matched.trim()) : undefined
+  return exact || (matched ? matchCompany(matched, companies.value) : null) || (read ? matchCompany(read, companies.value) : null)
+}
+const companyUncertain = ref(false)
+function applyCompany(name: string, matched = '') {
+  if (!name && !matched) return
+  const m = findCompany(matched, name)
   if (m) { form.companyId = m.id; scannedCompany.value = '' } else if (!form.companyId) scannedCompany.value = name
 }
 
@@ -72,10 +78,12 @@ async function addFilesToRow(row: Row, e: Event, doScan: boolean) {
         if (first) {
           if (first.driverName) row.driverName = first.driverName
           if (first.vehicleNumber) row.vehicleNumber = first.vehicleNumber
-          if ((first as any).goods && !row.goods) row.goods = (first as any).goods
+          if (first.goods && !row.goods) row.goods = first.goods
           if (first.direction && !form.direction) form.direction = first.direction
-          applyCompany(first.companyName)
-          row.scanMsg = 'تمت القراءة. راجع الحقول قبل الإنشاء.'
+          applyCompany(first.companyName, first.matchedCompany || '')
+          row.uncertain = (first.uncertain || []).filter(f => f !== 'companyName')
+          if (first.uncertain?.includes('companyName')) companyUncertain.value = true
+          row.scanMsg = row.uncertain.length || companyUncertain.value ? 'تمت القراءة. الحقول المعلّمة بالأصفر غير واضحة في المستند؛ قارنها بالمستند قبل الإنشاء.' : 'تمت القراءة. راجع الحقول قبل الإنشاء.'
         } else row.scanMsg = 'لم تُقرأ حقول من المستند؛ أكملها يدوياً.'
         doScan = false
       }
@@ -114,7 +122,7 @@ function submit() {
 }
 
 // ---------- سكنر جماعي ومسودات ----------
-interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; uncertain?: string[]; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
 const drafts = ref<Draft[]>([])
 const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
@@ -146,8 +154,8 @@ async function batchUpload(e: Event) {
           const att = await attach(d.blob, d.name, d.mime)
           let r: any = {}
           try { r = (await scan(d.blob, d.mime))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
-          const company = r.companyName ? matchCompany(r.companyName, companies.value) : null
-          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          const company = findCompany(r.matchedCompany, r.companyName)
+          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
           item.state = r.driverName || r.vehicleNumber ? 'ok' : 'err'
           if (item.state === 'ok') item.msg = [r.driverName, r.vehicleNumber].filter(Boolean).join(' · ')
           else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
@@ -160,6 +168,7 @@ async function batchUpload(e: Event) {
   } catch (err: any) { alert(err?.data?.statusMessage || 'تعذر حفظ المسودات') } finally { batchBusy.value = false }
 }
 
+function reviewed(d: Draft, field: string) { d.uncertain = (d.uncertain || []).filter(x => x !== field); void saveDraftEdit(d) }
 async function saveDraftEdit(d: Draft) { try { await $fetch('/api/drafts', { method: 'POST', body: d }) } catch {} }
 async function createFromDraft(d: Draft) {
   if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
@@ -197,7 +206,7 @@ function addDraftCompany(d: Draft) {
     <main v-if="mode === 'single'" class="card create-form-card">
       <div class="form-section-head"><div><span>01</span><div><h2>شركة العميل ونوع المعاملة</h2><p>إذا مسحت المستند تُختار الشركة تلقائياً عند تطابق الاسم.</p></div></div></div>
       <div class="form-grid create-grid">
-        <div class="field"><label>الشركة <em>مطلوب</em></label><select v-model="form.companyId" class="input"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{c.name}} {{c.code?`— ${c.code}`:''}}</option></select></div>
+        <div class="field" :class="{ 'needs-review': companyUncertain }"><label>الشركة <em>مطلوب</em></label><select v-model="form.companyId" class="input" @change="companyUncertain = false"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{c.name}} {{c.code?`— ${c.code}`:''}}</option></select></div>
         <div class="field"><label>عدد المعاملات لهذه الشركة</label><input v-model.number="count" class="input" type="number" min="1" max="20"></div>
       </div>
       <div v-if="scannedCompany" class="scan-hint">الاسم المقروء من المستند: <b>{{scannedCompany}}</b> — غير موجود في الشركات. اختره من القائمة<button v-if="canSee('companies')" type="button" class="btn mini" @click="addScannedCompany">أو أضفه كشركة جديدة</button></div>
@@ -219,9 +228,9 @@ function addDraftCompany(d: Draft) {
           </div>
           <p v-if="r.scanMsg" class="scan-msg" :class="{busy: r.scanning}">{{ r.scanMsg }}</p>
           <div class="form-grid create-grid">
-            <div class="field"><label>اسم السائق <em>مطلوب</em></label><input v-model="r.driverName" class="input" autocomplete="off"></div>
-            <div class="field"><label>رقم السيارة <em>مطلوب</em></label><input v-model="r.vehicleNumber" class="input" autocomplete="off"></div>
-            <div class="field"><label>البضاعة <span>اختياري</span></label><input v-model="r.goods" class="input" autocomplete="off"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('driverName') }"><label>اسم السائق <em>مطلوب</em></label><input v-model="r.driverName" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'driverName')"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('vehicleNumber') }"><label>رقم السيارة <em>مطلوب</em></label><input v-model="r.vehicleNumber" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'vehicleNumber')"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('goods') }"><label>البضاعة <span>اختياري</span></label><input v-model="r.goods" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'goods')"></div>
           </div>
           <div class="row-files">
             <button v-for="f in r.files" :key="f.id" type="button" class="file-chip" @click="openFile(f.id)">{{ f.mime === 'application/pdf' ? 'PDF' : 'صورة' }} · {{ f.name }}<span @click.stop="removeFile(r, f.id)">×</span></button>
@@ -267,12 +276,12 @@ function addDraftCompany(d: Draft) {
         <article v-for="d in drafts" :key="d.id" class="tx-row-card">
           <div class="tx-row-head"><b>{{ d.attachment?.name || 'مسودة' }}</b><button v-if="d.attachment" class="btn ghost mini" @click="openFile(d.attachment.id)">عرض المستند</button></div>
           <div class="form-grid create-grid">
-            <div class="field"><label>الشركة</label><select v-model="d.companyId" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{ c.name }}</option></select>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('companyName') }"><label>الشركة</label><select v-model="d.companyId" class="input" :disabled="!isAdmin" @change="reviewed(d, 'companyName')"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{ c.name }}</option></select>
               <small v-if="!d.companyId && d.scannedCompanyName" class="scan-hint-inline">المقروء: {{ d.scannedCompanyName }} <button v-if="isAdmin && canSee('companies')" type="button" class="btn mini" @click="addDraftCompany(d)">إضافة كشركة</button></small></div>
             <div class="field"><label>النوع</label><select v-model="d.direction" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="import">استيراد</option><option value="export">تصدير</option></select></div>
-            <div class="field"><label>اسم السائق</label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
-            <div class="field"><label>رقم السيارة</label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
-            <div class="field"><label>البضاعة</label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('driverName') }"><label>اسم السائق</label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="reviewed(d, 'driverName')"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('vehicleNumber') }"><label>رقم السيارة</label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="reviewed(d, 'vehicleNumber')"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('goods') }"><label>البضاعة</label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="reviewed(d, 'goods')"></div>
           </div>
           <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
         </article>

@@ -507,3 +507,7 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .docs-switch button{border:0;background:transparent;padding:9px 12px;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;white-space:nowrap}
 .docs-switch button.on{background:var(--primary);color:#fff;font-weight:700}
 @media(max-width:760px){.docs-switch{width:100%}.docs-switch button{flex:1}}
+/* v2: حقول قرأها السكنر بشك وتحتاج مراجعة */
+.field.needs-review .input{border-color:#e0a100;background:#fff8e1;box-shadow:0 0 0 3px rgba(224,161,0,.15)}
+.field.needs-review label::after{content:'راجعه مع المستند';margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#a87400;background:#fff1c2;border-radius:6px;padding:1px 6px}
+[data-theme=dark] .field.needs-review .input,.dark .field.needs-review .input{background:#3a2f0f;color:inherit}

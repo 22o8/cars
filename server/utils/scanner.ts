@@ -4,20 +4,39 @@ import type { H3Event } from 'h3'
 // المفتاح ANTHROPIC_API_KEY على الخادم فقط، ولا يصل للمتصفح.
 // الحقول المطلوبة فقط: شركة العميل، اسم السائق، رقم السيارة، والاتجاه إن كان مكتوباً.
 
-export interface ScannedTransaction { page: number; companyName: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | '' }
+export type ScanField = 'companyName' | 'driverName' | 'vehicleNumber' | 'goods'
+export interface ScannedTransaction { page: number; companyName: string; matchedCompany: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | ''; uncertain: ScanField[] }
 
-const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غالباً منافيست أو وصل نقل). قد يحتوي على أكثر من صفحة، وكل صفحة معاملة مستقلة.
-استخرج من كل صفحة فقط:
-- companyName: اسم شركة العميل، وهو "المرسل" في منافيست التصدير، أو المستورد في معاملة الاستيراد. انسخه كما هو مكتوب.
-- driverName: اسم السائق.
-- vehicleNumber: رقم المركبة أو العجلة مع المحافظة إن وجدت، مثل "29181 أربيل".
-- goods: وصف البضاعة المحملة (المحتويات) باختصار كما هو مكتوب.
-- direction: "export" إذا ظهر "تصدير" أو "Manifest of Issue"، و"import" إذا ظهر "استيراد"، وإلا "".
-لا تخمّن: أي حقل غير مقروء بوضوح اتركه "".
+// تعليمات دقيقة لقراءة منافيست الشركة العامة للنقل البري: أين يقع كل حقل، والنسخ حرفاً بحرف.
+const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غالباً "منافيست إصدار" من الشركة العامة للنقل البري، أو وصل نقل). كل صفحة معاملة مستقلة.
+المطلوب الدقة الكاملة في النسخ: انسخ كل اسم حرفاً بحرف كما هو مطبوع أو مكتوب في المستند.
+- لا تصحح الإملاء، ولا تغيّر الهمزات أو التاء المربوطة أو الألف المقصورة، ولا تضف أو تحذف "ال" أو أي كلمة.
+- لا تترجم ولا تختصر ولا تعيد الصياغة. إذا كان النص على سطرين فاجمعهما بمسافة.
+
+أين تجد الحقول في المنافيست:
+- driverName: "اسم السائق" يظهر في القسيمة الجانبية (يسار الصفحة، تحت "تسلسل الدخول" و"رقم العجلة") وفي الصف العلوي بجانب "Driver Name". قارن الموضعين؛ القسيمة الجانبية مطبوعة وأوضح عادة.
+- vehicleNumber: "رقم العجلة" مع "المحافظة" من القسيمة الجانبية، وتأكد منه في "رقم المركبة / Vehicle No". الصيغة: الرقم ثم المحافظة، مثل "29181 أربيل". الرقم بالأرقام الإنجليزية فقط.
+- companyName: الاسم في عمود "المرسل / Sender" داخل الجدول (وليس "المرسل إليه / Send To"، وليس الشركة العامة للنقل البري). انسخه كاملاً بكل كلماته وحروفه حتى المختصرات مثل "م م" و"ز".
+- goods: نص عمود "وصف المحتويات / Contents" كاملاً كما هو.
+- direction: "export" إذا ظهر "تصدير" أو "منافيست إصدار" أو "Manifest of Issue"، و"import" إذا ظهر "استيراد"، وإلا "".
+في معاملة الاستيراد: companyName هو المستورد أو المرسل إليه حسب المستند.
+
+{{COMPANIES}}
+
+uncertain: ضع فيها اسم كل حقل فيه أي حرف غير واضح، أو اختلف بين موضعين في المستند، أو مكتوب بخط اليد بشكل غير مقروء تماماً. لا تضع حقلاً تقرؤه بوضوح تام.
+لا تخمّن: الحقل غير المقروء اتركه "" وضعه في uncertain.
 أعد JSON فقط بدون أي نص آخر بهذا الشكل:
-{"transactions":[{"page":1,"companyName":"","driverName":"","vehicleNumber":"","goods":"","direction":""}]}`
+{"transactions":[{"page":1,"companyName":"","matchedCompany":"","driverName":"","vehicleNumber":"","goods":"","direction":"","uncertain":[]}]}`
 
-export async function scanDocument(event: H3Event, base64: string, mime: string): Promise<ScannedTransaction[]> {
+function companiesBlock(names: string[]) {
+  const list = [...new Set(names.map(n => String(n || '').trim()).filter(Boolean))].slice(0, 400)
+  if (!list.length) return 'matchedCompany: اتركه "".'
+  return `شركات العملاء المسجلة في النظام (سطر لكل شركة):
+${list.map(n => '- ' + n).join('\n')}
+matchedCompany: إذا كان المرسل هو نفس شركة من هذه القائمة (حتى لو اختلفت كتابة بسيطة مثل همزة أو "للتجارة العامة") فاكتب اسمها كما هو في القائمة حرفياً، وإلا اتركه "". لا تختر شركة مختلفة لمجرد التشابه في كلمة واحدة.`
+}
+
+export async function scanDocument(event: H3Event, base64: string, mime: string, companyNames: string[] = []): Promise<ScannedTransaction[]> {
   const cfg = useRuntimeConfig(event) as any
   const apiKey = String(cfg.anthropicApiKey || '')
   if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
@@ -29,8 +48,8 @@ export async function scanDocument(event: H3Event, base64: string, mime: string)
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 1500, messages: [{ role: 'user', content: [media, { type: 'text', text: PROMPT }] }] }),
-    signal: AbortSignal.timeout(55000)
+    body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: [media, { type: 'text', text: PROMPT.replace('{{COMPANIES}}', companiesBlock(companyNames)) }] }] }),
+    signal: AbortSignal.timeout(58000)
   })
   if (!r.ok) {
     const detail = await r.text().catch(() => '')
@@ -42,6 +61,8 @@ export async function scanDocument(event: H3Event, base64: string, mime: string)
   return parseScan(text)
 }
 
+const FIELDS: ScanField[] = ['companyName', 'driverName', 'vehicleNumber', 'goods']
+
 export function parseScan(text: string): ScannedTransaction[] {
   const start = text.indexOf('{'), end = text.lastIndexOf('}')
   if (start < 0 || end <= start) throw createError({ statusCode: 502, statusMessage: 'لم يُقرأ أي حقل من المستند' })
@@ -52,9 +73,11 @@ export function parseScan(text: string): ScannedTransaction[] {
   return list.slice(0, 50).map((t: any, i: number) => ({
     page: Number(t?.page) || i + 1,
     companyName: clean(t?.companyName, 200),
+    matchedCompany: clean(t?.matchedCompany, 200),
     driverName: clean(t?.driverName, 120),
     vehicleNumber: clean(t?.vehicleNumber, 60),
     goods: clean(t?.goods, 200),
-    direction: t?.direction === 'export' || t?.direction === 'import' ? t.direction : ''
+    direction: t?.direction === 'export' || t?.direction === 'import' ? t.direction : '',
+    uncertain: (Array.isArray(t?.uncertain) ? t.uncertain : []).filter((f: any) => FIELDS.includes(f)) as ScanField[]
   }))
 }

@@ -36,6 +36,8 @@ test('company names from the manifest match registered client companies', () => 
 test('scanner output is parsed defensively', () => {
   const r = parseScan('نص قبل {"transactions":[{"page":1,"companyName":"شركة","driverName":"مشتاق طالب سلوم","vehicleNumber":"29181 أربيل","direction":"export"},{"page":2,"direction":"bogus"}]} بعد')
   assert.equal(r.length, 2); assert.equal(r[0].vehicleNumber, '29181 أربيل'); assert.equal(r[1].direction, '')
+  const u = parseScan('{"transactions":[{"page":1,"companyName":"شركه","matchedCompany":"شركة مراعي","uncertain":["driverName","hack"]}]}')
+  assert.equal(u[0].matchedCompany, 'شركة مراعي'); assert.deepEqual(u[0].uncertain, ['driverName'])
   assert.throws(() => parseScan('no json here'))
 })
 
@@ -51,6 +53,18 @@ test('scan and drafts need permission; drafts are per tenant; only the admin rem
   await assert.rejects(() => scanApi(ASY({ body: { mime: 'image/png', data: 'AAAA' } })), { statusCode: 403 })
   await assert.rejects(() => scanApi(CLERK({ body: { mime: 'text/html', data: 'AAAA' } })), { statusCode: 400 })
   await assert.rejects(() => scanApi(CLERK({ body: { mime: 'image/png', data: 'AAAA' } })), { statusCode: 503 }, 'no API key -> clear message')
+  // مع المفتاح: النموذج الأقوى افتراضياً، وأسماء الشركات المسجلة تصل للقارئ
+  const { upsertCompany } = await jiti.import('../server/utils/sharedState.ts')
+  await upsertCompany(ev(), 'default', { id: 'c1', name: 'شركة مراعي الرافدين للتجارة العامة' })
+  config.anthropicApiKey = 'test-only-key'
+  const realFetch = globalThis.fetch; let sent
+  globalThis.fetch = async (url, init) => { if (!String(url).includes('anthropic')) return realFetch(url, init); sent = JSON.parse(init.body); return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"transactions":[{"page":1,"companyName":"شركه مراعي الرافدين","matchedCompany":"شركة مراعي الرافدين للتجارة العامة","driverName":"مشتاق طالب سلوم","vehicleNumber":"29181 أربيل","goods":"حليب","direction":"export","uncertain":["goods"]}]}' }] }), { status: 200 }) }
+  try {
+    const r = await scanApi(CLERK({ body: { mime: 'image/png', data: 'AAAA' } }))
+    assert.equal(sent.model, 'claude-haiku-5-5')
+    assert.ok(sent.messages[0].content[1].text.includes('شركة مراعي الرافدين للتجارة العامة'))
+    assert.equal(r.transactions[0].matchedCompany, 'شركة مراعي الرافدين للتجارة العامة'); assert.deepEqual(r.transactions[0].uncertain, ['goods'])
+  } finally { globalThis.fetch = realFetch; delete config.anthropicApiKey }
   const { drafts } = await draftsPost(CLERK({ body: { drafts: [{ driverName: 'مشتاق', vehicleNumber: '29181', direction: 'export', attachment: { id: 'file_x1', name: 'p1.pdf', mime: 'application/pdf', size: 10 } }] } }))
   assert.equal(drafts[0].createdBy, 'موظف')
   assert.equal((await draftsGet(BOSS())).drafts.length, 1)

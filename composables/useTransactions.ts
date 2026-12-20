@@ -182,7 +182,7 @@ export function useTransactions() {
     cloudStarted.value = true
     void bootstrapCloud()
     const w = window as any
-    if (!w.__tarabilCloudSyncTimer) w.__tarabilCloudSyncTimer = setInterval(() => { void pullCloud(false) }, 1500)
+    if (!w.__tarabilCloudSyncTimer) w.__tarabilCloudSyncTimer = setInterval(() => { if (document.visibilityState === 'visible') void pullCloud(false) }, 10000)
     window.addEventListener('focus', () => { void pullCloud(true) })
     window.addEventListener('online', () => { void pullCloud(true) })
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void pullCloud(true) })
