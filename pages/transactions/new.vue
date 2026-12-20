@@ -7,7 +7,10 @@ const { companies, transactions, createMany, addCompany } = useTransactions()
 const { currentUser } = useAuth()
 const { isAdmin, canSee } = useSession()
 const { saveFile, openFile } = useFileStore()
-const { splitIntoDocuments, scan } = useScanner()
+const { splitIntoDocuments, scan, learn } = useScanner()
+/** القيم كما قرأها الذكاء قبل أي تصحيح (للتعلّم من تصحيح الموظف). */
+function rawOf(r: any) { const raw: Record<string, string> = { driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '' }; for (const c of r.corrected || []) raw[c.field] = c.from; return raw }
+function correctedOf(r: any) { const m: Record<string, string> = {}; for (const c of r.corrected || []) m[c.field] = c.from; return m }
 const router = useRouter()
 const fees = useFeeSettings()
 onMounted(() => { void fees.load(true) })
@@ -28,9 +31,9 @@ const toast = ref('')
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 2800) }
 
 // ---------- معاملة واحدة / عدد معاملات لنفس الشركة ----------
-interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string; uncertain: string[] }
+interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string; uncertain: string[]; scanned?: Record<string, string>; corrected: Record<string, string> }
 let rowSeq = 0
-const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '', uncertain: [] })
+const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '', uncertain: [], corrected: {} })
 const form = reactive({ companyId: '', direction: '' as '' | TransactionDirection, unifiedProcedureNo: '', notes: '', needsVeterinary: false, needsAgriculture: false })
 const rows = ref<Row[]>([newRow()])
 const count = ref(1)
@@ -82,6 +85,7 @@ async function addFilesToRow(row: Row, e: Event, doScan: boolean) {
           if (first.direction && !form.direction) form.direction = first.direction
           applyCompany(first.companyName, first.matchedCompany || '')
           row.uncertain = (first.uncertain || []).filter(f => f !== 'companyName')
+          row.scanned = rawOf(first); row.corrected = correctedOf(first)
           if (first.uncertain?.includes('companyName')) companyUncertain.value = true
           row.scanMsg = row.uncertain.length || companyUncertain.value ? 'تمت القراءة. الحقول المعلّمة بالأصفر غير واضحة في المستند؛ قارنها بالمستند قبل الإنشاء.' : 'تمت القراءة. راجع الحقول قبل الإنشاء.'
         } else row.scanMsg = 'لم تُقرأ حقول من المستند؛ أكملها يدوياً.'
@@ -109,6 +113,7 @@ function submit() {
   if (bad >= 0) return alert(`أكمل اسم السائق ورقم السيارة للمعاملة ${bad + 1}`)
   const noFile = rows.value.findIndex(r => !r.files.length)
   if (noFile >= 0) return alert(`ارفع صورة أو PDF للمعاملة ${noFile + 1}`)
+  for (const r of rows.value) void learn(r.scanned, { driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim() })
   const created = createMany(rows.value.map(r => ({
     companyId: form.companyId, direction: form.direction as TransactionDirection,
     driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim(),
@@ -122,7 +127,7 @@ function submit() {
 }
 
 // ---------- سكنر جماعي ومسودات ----------
-interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; uncertain?: string[]; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
 const drafts = ref<Draft[]>([])
 const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
@@ -143,6 +148,7 @@ async function batchUpload(e: Event) {
   if (!files.length) return
   batchBusy.value = true
   const made: any[] = []
+  const hints = { driverName: [] as string[], goods: [] as string[], pairs: [] as { vehicleNumber: string; driverName: string }[] }
   try {
     for (const f of files) {
       let docs: { blob: Blob; name: string; mime: string }[] = []
@@ -153,9 +159,12 @@ async function batchUpload(e: Event) {
         try {
           const att = await attach(d.blob, d.name, d.mime)
           let r: any = {}
-          try { r = (await scan(d.blob, d.mime))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
+          try { r = (await scan(d.blob, d.mime, hints))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
           const company = findCompany(r.matchedCompany, r.companyName)
-          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], scanned: rawOf(r), corrected: correctedOf(r), attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          if (r.driverName) hints.driverName.push(r.driverName)
+          if (r.goods) hints.goods.push(r.goods)
+          if (r.driverName && r.vehicleNumber) hints.pairs.push({ vehicleNumber: r.vehicleNumber, driverName: r.driverName })
           item.state = r.driverName || r.vehicleNumber ? 'ok' : 'err'
           if (item.state === 'ok') item.msg = [r.driverName, r.vehicleNumber].filter(Boolean).join(' · ')
           else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
@@ -178,6 +187,7 @@ async function createFromDraft(d: Draft) {
   await fees.load()
   createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '', fees: fees.feesFor(d.direction),
     attachments: [{ ...d.attachment, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
+  void learn(d.scanned, { driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: (d.goods || '').trim() })
   await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
   drafts.value = drafts.value.filter(x => x.id !== d.id)
   notify('تم إنشاء المعاملة')
@@ -228,9 +238,9 @@ function addDraftCompany(d: Draft) {
           </div>
           <p v-if="r.scanMsg" class="scan-msg" :class="{busy: r.scanning}">{{ r.scanMsg }}</p>
           <div class="form-grid create-grid">
-            <div class="field" :class="{ 'needs-review': r.uncertain.includes('driverName') }"><label>اسم السائق <em>مطلوب</em></label><input v-model="r.driverName" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'driverName')"></div>
-            <div class="field" :class="{ 'needs-review': r.uncertain.includes('vehicleNumber') }"><label>رقم السيارة <em>مطلوب</em></label><input v-model="r.vehicleNumber" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'vehicleNumber')"></div>
-            <div class="field" :class="{ 'needs-review': r.uncertain.includes('goods') }"><label>البضاعة <span>اختياري</span></label><input v-model="r.goods" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'goods')"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('driverName') }"><label>اسم السائق <em>مطلوب</em><small v-if="r.corrected.driverName" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.driverName">صُحح تلقائياً</small></label><input v-model="r.driverName" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'driverName')"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('vehicleNumber') }"><label>رقم السيارة <em>مطلوب</em><small v-if="r.corrected.vehicleNumber" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.vehicleNumber">صُحح تلقائياً</small></label><input v-model="r.vehicleNumber" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'vehicleNumber')"></div>
+            <div class="field" :class="{ 'needs-review': r.uncertain.includes('goods') }"><label>البضاعة <span>اختياري</span><small v-if="r.corrected.goods" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.goods">صُحح تلقائياً</small></label><input v-model="r.goods" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'goods')"></div>
           </div>
           <div class="row-files">
             <button v-for="f in r.files" :key="f.id" type="button" class="file-chip" @click="openFile(f.id)">{{ f.mime === 'application/pdf' ? 'PDF' : 'صورة' }} · {{ f.name }}<span @click.stop="removeFile(r, f.id)">×</span></button>
@@ -279,9 +289,9 @@ function addDraftCompany(d: Draft) {
             <div class="field" :class="{ 'needs-review': d.uncertain?.includes('companyName') }"><label>الشركة</label><select v-model="d.companyId" class="input" :disabled="!isAdmin" @change="reviewed(d, 'companyName')"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{ c.name }}</option></select>
               <small v-if="!d.companyId && d.scannedCompanyName" class="scan-hint-inline">المقروء: {{ d.scannedCompanyName }} <button v-if="isAdmin && canSee('companies')" type="button" class="btn mini" @click="addDraftCompany(d)">إضافة كشركة</button></small></div>
             <div class="field"><label>النوع</label><select v-model="d.direction" class="input" :disabled="!isAdmin" @change="saveDraftEdit(d)"><option value="import">استيراد</option><option value="export">تصدير</option></select></div>
-            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('driverName') }"><label>اسم السائق</label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="reviewed(d, 'driverName')"></div>
-            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('vehicleNumber') }"><label>رقم السيارة</label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="reviewed(d, 'vehicleNumber')"></div>
-            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('goods') }"><label>البضاعة</label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="reviewed(d, 'goods')"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('driverName') }"><label>اسم السائق<small v-if="d.corrected?.driverName" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.driverName">صُحح تلقائياً</small></label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="reviewed(d, 'driverName')"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('vehicleNumber') }"><label>رقم السيارة<small v-if="d.corrected?.vehicleNumber" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.vehicleNumber">صُحح تلقائياً</small></label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="reviewed(d, 'vehicleNumber')"></div>
+            <div class="field" :class="{ 'needs-review': d.uncertain?.includes('goods') }"><label>البضاعة<small v-if="d.corrected?.goods" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.goods">صُحح تلقائياً</small></label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="reviewed(d, 'goods')"></div>
           </div>
           <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
         </article>

@@ -5,12 +5,13 @@ import type { H3Event } from 'h3'
 // الحقول المطلوبة فقط: شركة العميل، اسم السائق، رقم السيارة، والاتجاه إن كان مكتوباً.
 
 export type ScanField = 'companyName' | 'driverName' | 'vehicleNumber' | 'goods'
-export interface ScannedTransaction { page: number; companyName: string; matchedCompany: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | ''; uncertain: ScanField[] }
+export interface ScannedTransaction { corrected?: { field: string; from: string }[]; page: number; companyName: string; matchedCompany: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | ''; uncertain: ScanField[] }
 
 // تعليمات دقيقة لقراءة منافيست الشركة العامة للنقل البري: أين يقع كل حقل، والنسخ حرفاً بحرف.
 const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غالباً "منافيست إصدار" من الشركة العامة للنقل البري، أو وصل نقل). كل صفحة معاملة مستقلة.
 المطلوب الدقة الكاملة في النسخ: انسخ كل اسم حرفاً بحرف كما هو مطبوع أو مكتوب في المستند.
-- لا تصحح الإملاء، ولا تغيّر الهمزات أو التاء المربوطة أو الألف المقصورة، ولا تضف أو تحذف "ال" أو أي كلمة.
+- في الأسماء (السائق والشركة): لا تصحح الإملاء، ولا تضف همزة غير مكتوبة (اكتب "ابراهيم" إذا كُتبت بلا همزة)، ولا تغيّر التاء المربوطة أو الألف المقصورة، ولا تضف أو تحذف "ال" أو أي كلمة.
+- في البضاعة: إذا ظهر حرف مشوّه من الطباعة أو المسح يجعل الكلمة بلا معنى، فاكتب الكلمة العربية الصحيحة الواضحة من السياق (مثلاً "دبس التعر" هي "دبس التمر").
 - لا تترجم ولا تختصر ولا تعيد الصياغة. إذا كان النص على سطرين فاجمعهما بمسافة.
 
 أين تجد الحقول في المنافيست:
@@ -23,7 +24,7 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 
 {{COMPANIES}}
 
-uncertain: ضع فيها اسم كل حقل فيه أي حرف غير واضح، أو اختلف بين موضعين في المستند، أو مكتوب بخط اليد بشكل غير مقروء تماماً. لا تضع حقلاً تقرؤه بوضوح تام.
+uncertain: ضع فيها فقط الحقل الذي فيه حرف أو رقم لم تستطع قراءته بثقة، أو الذي اختلف فعلاً بين موضعين في المستند. الحقل المقروء بوضوح لا يوضع فيها حتى لو كان على سطرين أو صححت فيه حرفاً مشوّهاً واضح المعنى. الرقم المشطوب عليه ثم المكتوب بجانبه: اعتمد الرقم الظاهر في "رقم المركبة / Vehicle No".
 لا تخمّن: الحقل غير المقروء اتركه "" وضعه في uncertain.
 أعد JSON فقط بدون أي نص آخر بهذا الشكل:
 {"transactions":[{"page":1,"companyName":"","matchedCompany":"","driverName":"","vehicleNumber":"","goods":"","direction":"","uncertain":[]}]}`

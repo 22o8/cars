@@ -30,6 +30,7 @@ export function installFakeRedis(config) {
       case 'HSETNX': { const h = hash(key); if (h.has(String(args[0]))) result = 0; else { h.set(String(args[0]), String(args[1])); result = 1 } break }
       case 'HDEL': { const h = store.get(key); result = h instanceof Map && h.delete(String(args[0])) ? 1 : 0; break }
       case 'HGETALL': { const h = store.get(key); result = h instanceof Map ? [...h.entries()].flat() : []; break }
+      case 'HLEN': { const h = store.get(key); result = h instanceof Map ? h.size : 0; break }
       case 'LPUSH': { const l = store.get(key) || []; l.unshift(...args.map(String)); store.set(key, l); result = l.length; break }
       case 'LTRIM': store.set(key, (store.get(key) || []).slice(Number(args[0]), Number(args[1]) + 1)); result = 'OK'; break
       case 'LRANGE': result = (store.get(key) || []).slice(Number(args[0]), Number(args[1]) + 1); break

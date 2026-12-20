@@ -1,6 +1,6 @@
 // قراءة مستندات المعاملة: تقسيم PDF إلى صفحات، وإرسال كل صفحة إلى /api/scan.
 export type ScanField = 'companyName' | 'driverName' | 'vehicleNumber' | 'goods'
-export interface ScanResult { companyName: string; matchedCompany?: string; driverName: string; vehicleNumber: string; goods?: string; direction: 'import' | 'export' | ''; uncertain?: ScanField[] }
+export interface ScanResult { companyName: string; matchedCompany?: string; driverName: string; vehicleNumber: string; goods?: string; direction: 'import' | 'export' | ''; uncertain?: ScanField[]; corrected?: { field: string; from: string }[] }
 
 function blobToBase64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
@@ -44,11 +44,20 @@ export function useScanner() {
     return out
   }
 
-  async function scan(blob: Blob, mime: string): Promise<ScanResult[]> {
+  /** hints: قيم مقروءة من صفحات سابقة في نفس الدفعة، تساعد على تصحيح صفحة فيها حرف مشوّه. */
+  async function scan(blob: Blob, mime: string, hints?: { driverName?: string[]; goods?: string[]; pairs?: { vehicleNumber: string; driverName: string }[] }): Promise<ScanResult[]> {
     const data = await blobToBase64(blob)
-    const r: any = await $fetch('/api/scan', { method: 'POST', body: { data, mime } })
+    const r: any = await $fetch('/api/scan', { method: 'POST', body: { data, mime, hints } })
     return r.transactions || []
   }
 
-  return { splitIntoDocuments, scan }
+  /** يحفظ تصحيحات الموظف (ما قرأه السكنر ← القيمة النهائية) ليتعلمها السكنر. */
+  async function learn(scanned: Record<string, string> | undefined, final: Record<string, string>) {
+    if (!scanned) return
+    const items = (['driverName', 'vehicleNumber', 'goods'] as const)
+      .filter(f => scanned[f] && final[f] && scanned[f]!.trim() !== final[f]!.trim())
+      .map(f => ({ field: f, from: scanned[f], to: final[f] }))
+    if (items.length) await $fetch('/api/scan-learn', { method: 'POST', body: { items } }).catch(() => {})
+  }
+  return { splitIntoDocuments, scan, learn }
 }

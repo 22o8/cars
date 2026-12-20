@@ -511,3 +511,4 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .field.needs-review .input{border-color:#e0a100;background:#fff8e1;box-shadow:0 0 0 3px rgba(224,161,0,.15)}
 .field.needs-review label::after{content:'راجعه مع المستند';margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#a87400;background:#fff1c2;border-radius:6px;padding:1px 6px}
 [data-theme=dark] .field.needs-review .input,.dark .field.needs-review .input{background:#3a2f0f;color:inherit}
+.auto-fixed{margin-inline-start:6px;font-size:10.5px;font-weight:700;color:#0b6e69;background:#dff3f1;border-radius:6px;padding:1px 6px;cursor:help}

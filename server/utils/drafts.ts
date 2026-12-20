@@ -5,7 +5,7 @@ import { assertTenantId } from './tenant'
 
 // مسودات المعاملات من السكنر الجماعي. لكل شركة تخليص قائمتها.
 export interface TransactionDraft {
-  id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods: string; uncertain?: string[]
+  id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods: string; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>
   direction: 'import' | 'export'; attachment?: { id: string; name: string; mime: string; size: number }
   createdAt: string; createdBy: string
 }
@@ -19,6 +19,7 @@ export async function listDrafts(event: H3Event, tenantId: string) {
 }
 
 const clean = (v: any, n: number) => String(v ?? '').trim().slice(0, n)
+const pickFields = (o: any) => { const r: Record<string, string> = {}; for (const f of ['driverName', 'vehicleNumber', 'goods']) if (o && typeof o[f] === 'string' && o[f]) r[f] = clean(o[f], 200); return r }
 
 export async function saveDraft(event: H3Event, tenantId: string, input: any, by: string) {
   const id = /^d[a-f0-9]{12}$/.test(String(input?.id || '')) ? String(input.id) : 'd' + randomBytes(6).toString('hex')
@@ -27,6 +28,7 @@ export async function saveDraft(event: H3Event, tenantId: string, input: any, by
     id, companyId: clean(input?.companyId, 80), companyName: clean(input?.companyName, 200), scannedCompanyName: clean(input?.scannedCompanyName, 200),
     driverName: clean(input?.driverName, 120), vehicleNumber: clean(input?.vehicleNumber, 60), goods: clean(input?.goods, 200),
     direction: input?.direction === 'export' ? 'export' : 'import',
+    scanned: pickFields(input?.scanned), corrected: pickFields(input?.corrected),
     uncertain: (Array.isArray(input?.uncertain) ? input.uncertain : []).filter((f: any) => ['companyName', 'driverName', 'vehicleNumber', 'goods'].includes(f)),
     attachment: a?.id && /^[a-zA-Z0-9_-]{3,120}$/.test(String(a.id)) ? { id: String(a.id), name: clean(a.name, 160), mime: clean(a.mime, 80), size: Number(a.size) || 0 } : undefined,
     createdAt: clean(input?.createdAt, 40) || new Date().toISOString(), createdBy: by
