@@ -18,7 +18,7 @@ export default defineNuxtConfig({
         { rel: 'icon', type: 'image/png', href: '/icon-192.png' }
       ],
       script: [
-        { src: '/splash.js' },
+        { src: '/splash.js?v=2' },
         { src: '/boot-recovery.js' }
       ]
     }
