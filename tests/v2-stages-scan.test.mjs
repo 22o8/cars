@@ -66,7 +66,7 @@ test('scan and drafts need permission; drafts are per tenant; only the admin rem
   globalThis.fetch = async (url, init) => { if (!String(url).includes('anthropic')) return realFetch(url, init); sent = JSON.parse(init.body); return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"transactions":[{"page":1,"companyName":"شركه مراعي الرافدين","matchedCompany":"شركة مراعي الرافدين للتجارة العامة","driverName":"مشتاق طالب سلوم","vehicleNumber":"29181 أربيل","goods":"حليب","direction":"export","uncertain":["goods"]}]}' }] }), { status: 200 }) }
   try {
     const r = await scanApi(CLERK({ body: { mime: 'image/png', data: 'AAAA' } }))
-    assert.equal(sent.model, 'claude-sonnet-5-5')
+    assert.equal(sent.model, 'claude-haiku-5-5')
     assert.ok(sent.messages[0].content[1].text.includes('شركة مراعي الرافدين للتجارة العامة'))
     assert.equal(r.transactions[0].matchedCompany, 'شركة مراعي الرافدين للتجارة العامة'); assert.deepEqual(r.transactions[0].uncertain, ['goods'])
   } finally { globalThis.fetch = realFetch; delete config.anthropicApiKey }
