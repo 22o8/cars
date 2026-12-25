@@ -20,8 +20,8 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 - vehicleNumber: حقل "رقم المركبة / Vehicle No" — أرقام إنجليزية فقط (مثل 16887)، وإن وُجدت محافظة بجانبه فأضفها بعد الرقم.
 - driverName: حقل "اسم السائق / Driver Name" — غالباً بخط اليد وباهت؛ اقرأه بتأنٍّ، وإن تعذّر فعلاً فاتركه "" وضعه في uncertain.
 - companyName: حقل "المرسل / Sender" فقط (ليس "المرسل إليه / Send To"، وليس "الشركة العامة للنقل البري"). انسخه كاملاً بكل كلماته.
-- goods: حقل "المحتويات / Contents" (مثل "التين المجفف"، "التبن").
-- declarationNo: رقم حقل "أذن التصدير / L.C" الذي يبدأ غالباً بحرف E (مثل E2919) — انسخ الأرقام فقط بدون الحرف E. وإن لم يظهر هناك فابحث عنه في خانة "For Iraqi Customs purpose / للأغراض الكمركية العراقية" أعلى اليسار. (لمعاملات التصدير.)
+- goods: حقل "وصف المحتويات / Contents" — انسخه حرفياً كما هو مطبوع (مثل "التبن المعفّر"، "التبن"). انتبه جيداً للفرق بين "تبن" و"تين" (الباء مقابل الياء)، ولا تبدّل كلمة بكلمة تشبهها.
+- declarationNo: اتركه "" دائماً في المنافيست. لا تأخذ رقم البيان من حقل "رقم الاعتماد / L.C" ولا من خانة "السلطة الكمركية العراقية". رقم البيان (E) يُقرأ فقط من بيان الأسيكودا (استمارة كشف البضاعة).
 - direction: "export" دائماً لنموذج "منافيست إصدار / Manifest of Issue" (الإصدار = تصدير)؛ و"import" إن كان المستند استيراداً؛ وإلا "".
 
 نمط آخر للمنافيست فيه قسيمة جانبية (يسار الصفحة تحت "تسلسل الدخول" و"رقم العجلة"): خذ منها driverName و vehicleNumber (الرقم ثم المحافظة مثل "29181 أربيل") فهي مطبوعة وأوضح.
@@ -33,7 +33,7 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 - goods: نص "محتويات البضاعة".
 - direction: "export" (هذه الاستمارة للتصدير؛ تظهر فيها "وكيل الاخراج" و"رقم البيان / E").
 - driverName و vehicleNumber: انسخهما فقط إذا كانا مكتوبين، وإلا اتركهما "" (غالباً يكونان فارغين في هذه الاستمارة) ولا تضعهما في uncertain.
-إذا لم تجد رقم "أذن التصدير / L.C" ولا "رقم البيان" فاترك declarationNo = "".
+declarationNo = "" لكل منافيست؛ لا يُقرأ رقم البيان إلا من بيان الأسيكودا.
 
 {{COMPANIES}}
 
@@ -67,33 +67,23 @@ async function callModel(apiKey: string, model: string, media: any, promptText: 
   return parseScan(text)
 }
 
-/** قراءة ضعيفة: لم تُقرأ الصفحة إطلاقاً (لا شركة ولا سيارة ولا سائق ولا رقم بيان). */
-function poorRead(list: ScannedTransaction[]) {
-  if (!list.length) return true
-  const t = list[0]
-  return !t.companyName && !t.vehicleNumber && !t.driverName && !t.declarationNo
-}
-
 export async function scanDocument(event: H3Event, base64: string, mime: string, companyNames: string[] = []): Promise<ScannedTransaction[]> {
   const cfg = useRuntimeConfig(event) as any
   const apiKey = String(cfg.anthropicApiKey || '')
   if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
-  const model = String(cfg.scanModel || 'claude-haiku-5-5')
-  const strongModel = String(cfg.scanModelStrong || 'claude-sonnet-5-5')
+  const model = String(cfg.scanModel || 'claude-sonnet-5-5')
   const isPdf = mime === 'application/pdf'
   const media = isPdf
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
     : { type: 'image', source: { type: 'base64', media_type: mime, data: base64 } }
   const promptText = PROMPT.replace('{{COMPANIES}}', companiesBlock(companyNames))
-  let out = await callModel(apiKey, model, media, promptText, 52000)
-  // المنافيست المائل الباهت قد يقرأه النموذج السريع فارغاً؛ أعد المحاولة مرة واحدة بنموذج أقوى.
-  if (poorRead(out) && strongModel && strongModel !== model) {
-    try {
-      const retry = await callModel(apiKey, strongModel, media, promptText + '\nالمحاولة السابقة لم تقرأ أي حقل. هذا منافيست مائل وباهت؛ دوّر رؤيته واقرأ الحقول بعناية فائقة ولا تتركها فارغة.', 45000)
-      if (!poorRead(retry)) out = retry
-    } catch { /* احتفظ بنتيجة النموذج السريع */ }
+  try {
+    return await callModel(apiKey, model, media, promptText, 55000)
+  } catch (e) {
+    // إن لم يكن النموذج المختار متاحاً على المفتاح، استخدم نموذجاً مؤكداً حتى لا يتعطل المسح.
+    if (model !== 'claude-haiku-5-5') return await callModel(apiKey, 'claude-haiku-5-5', media, promptText, 50000)
+    throw e
   }
-  return out
 }
 
 const FIELDS: ScanField[] = ['companyName', 'driverName', 'vehicleNumber', 'goods']
