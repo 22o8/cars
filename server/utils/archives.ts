@@ -157,3 +157,17 @@ export async function purgeTransactions(event: H3Event, tenantId: string) {
   const revision = await bumpRevision(event, tenantId)
   return { transactions: state.transactions.length, files, revision }
 }
+
+/** حذف كل شيء في الأرشفة حرفياً: كل المعاملات ومستنداتها ومسوداتها + كل نسخ الأرشيف اليومي المحفوظة (كل الأيام) من السحابة. الشركات والموظفون والحسابات تبقى. */
+export async function wipeArchiveEverything(event: H3Event, tenantId: string) {
+  // 1) حذف كل نسخ الأرشيف اليومي المحفوظة (كل الأيام) وملفاتها من السحابة
+  const list = await listDailyArchives(event, tenantId)
+  let copies = 0
+  for (const rec of list) {
+    for (const id of [rec.txFileId, rec.unloadFileId, rec.feesFileId]) if (id) await deleteCloudFile(event, tenantId, id).catch(() => {})
+    await redisCommand(event, ['HDEL', key(tenantId), rec.id]); copies++
+  }
+  // 2) حذف كل المعاملات ومستنداتها ومسوداتها
+  const purged = await purgeTransactions(event, tenantId)
+  return { ...purged, copies }
+}

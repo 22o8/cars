@@ -528,3 +528,10 @@ label.btn.disabled{opacity:.5;pointer-events:none}
 .bill-history{grid-column:1/-1;display:grid;gap:6px;border-top:1px dashed var(--line);padding-top:8px}
 .bill-history div{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted)}.bill-history b{color:var(--text)}
 @media(max-width:860px){.bill-row{grid-template-columns:1fr 1fr}.bill-who,.bill-state{grid-column:1/-1}.bill-state{justify-content:flex-start}}
+
+/* منطقة حذف كل الأرشفة (آخر صفحة الأرشيف) */
+.archive-wipe-zone{border-color:#efb8b3;margin-top:18px}
+.archive-wipe-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.archive-wipe-row h3{margin:0 0 4px}
+.archive-wipe-row p{margin:0;color:#6b7280;font-size:13px;max-width:520px}
+.archive-wipe-row .btn.danger{white-space:nowrap}

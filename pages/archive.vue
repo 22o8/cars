@@ -2,7 +2,8 @@
 import type { Transaction } from '~/types'
 import { stageLabel } from '~/utils/stages'
 
-const {transactions,archiveGrandTotal,currentStage,update,setStage,canComplete,stageRoleMap,persist}=useTransactions()
+const {transactions,archiveGrandTotal,currentStage,update,setStage,canComplete,stageRoleMap,persist,refreshCloud}=useTransactions()
+const {isAdmin}=useSession()
 const {currentUser,can}=useAuth(); const {saveFile,openFile,downloadFile,mergeToPdf}=useFileStore()
 const q=ref(''),from=ref(''),to=ref(''),toast=ref(''),busy=ref<string>('')
 // v2: بلا ترتيب إجباري: كل معاملة استيراد لم تُنجز فيها الأرشفة.
@@ -18,6 +19,19 @@ const filteredSums=computed(()=>sums(archived.value)); const allSums=computed(()
 const daily=computed(()=>{const m:Record<string,any>={};for(const t of archived.value){const d=(t.archivedAt||t.updatedAt||t.createdAt).slice(0,10);if(!m[d])m[d]={count:0,price:0,tax:0,fees:0,total:0};m[d].count++;m[d].price+=Number(t.finance.invoiceValue||0);m[d].tax+=Number(t.finance.tax||0);m[d].fees+=Number(t.finance.customsFees||0);m[d].total+=archiveGrandTotal(t)}return Object.entries(m).sort((a,b)=>b[0].localeCompare(a[0]))})
 function fmt(n:number){return new Intl.NumberFormat('ar-IQ').format(Number(n||0))}
 function notify(s:string){toast.value=s;setTimeout(()=>toast.value='',2600)}
+const wipeOpen=ref(false),wipeCode=ref('')
+async function wipeAll(){
+  if(wipeCode.value.trim()!=='127001')return
+  busy.value='wipe'
+  try{
+    const r:any=await $fetch('/api/archive/wipe-all',{method:'POST',body:{code:wipeCode.value.trim()}})
+    wipeOpen.value=false;wipeCode.value=''
+    try{for(const k of Object.keys(localStorage))if(k.startsWith('tarabil.customs.'))localStorage.removeItem(k)}catch{}
+    transactions.value=[]
+    await refreshCloud()
+    notify(`تم حذف كل الأرشفة نهائياً: ${r.transactions} معاملة و${r.files} مستند و${r.copies} نسخة أرشيف`)
+  }catch(e:any){notify(e?.data?.statusMessage||'تعذر الحذف — تأكد من الرمز')}finally{busy.value=''}
+}
 function sourceScans(tx:Transaction){return tx.attachments.filter(a=>['stage-scan','archive-scan'].includes(a.category))}
 function priorScans(tx:Transaction){return tx.attachments.filter(a=>a.category==='stage-scan')}
 function archiveScans(tx:Transaction){return tx.attachments.filter(a=>a.category==='archive-scan')}
@@ -112,6 +126,23 @@ async function downloadMerged(tx:Transaction){const m=mergedFile(tx);if(m)await 
       <div class="mobile-cards archive-record-cards"><article v-for="t in archived" :key="t.id"><div class="archive-record-top"><div><b>{{t.serial}}</b><small>{{t.companyName}}</small></div><strong>{{fmt(archiveGrandTotal(t))}} <small>د.ع</small></strong></div><div class="archive-record-data"><span>{{t.vehicleNumber}}</span><span>{{t.direction==='export' ? (t.declarationNo||'بدون بيان') : '—'}}</span><span>{{new Date(t.archivedAt||t.updatedAt).toLocaleDateString('ar-IQ')}}</span></div><div class="archive-record-actions"><button class="btn ghost" @click="openMerged(t)">فتح الملف</button><button v-if="mergedFile(t)" class="btn ghost" @click="downloadMerged(t)">تنزيل</button></div></article></div>
     </section>
   </div>
+
+  <section v-if="isAdmin" class="card archive-wipe-zone">
+    <div class="archive-wipe-row">
+      <div><h3>حذف كل الأرشفة</h3><p>يحذف كل المعاملات ومستنداتها ومسوداتها وكل نسخ الأرشيف المحفوظة نهائياً. لا يمكن التراجع.</p></div>
+      <button class="btn danger" :disabled="busy==='wipe'" @click="wipeOpen=true;wipeCode=''">حذف كل الأرشفة</button>
+    </div>
+  </section>
+
+  <div v-if="wipeOpen" class="modal-backdrop" @click.self="wipeOpen=false">
+    <div class="modal">
+      <h3>حذف كل شيء في الأرشفة نهائياً؟</h3>
+      <p class="arch-note">سيُحذف حرفياً كل ما في الأرشفة: المعاملات ومستنداتها ومسوداتها وكل نسخ الأرشيف المحفوظة. لا يمكن التراجع. صدّر PDF قبلها إذا تحتاجه.</p>
+      <div class="field"><label>اكتب الرمز للتأكيد</label><input v-model="wipeCode" type="password" inputmode="numeric" class="input" placeholder="الرمز" @keyup.enter="wipeAll"></div>
+      <div class="modal-actions"><button class="btn ghost" @click="wipeOpen=false">إلغاء</button><button class="btn danger" :disabled="wipeCode.trim()!=='127001'||busy==='wipe'" @click="wipeAll">{{busy==='wipe'?'جاري الحذف…':'حذف كل شيء'}}</button></div>
+    </div>
+  </div>
+
   <div v-if="toast" class="toast">{{toast}}</div>
 </section>
 </template>
