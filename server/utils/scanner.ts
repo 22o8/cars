@@ -14,12 +14,17 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 - في البضاعة: إذا ظهر حرف مشوّه من الطباعة أو المسح يجعل الكلمة بلا معنى، فاكتب الكلمة العربية الصحيحة الواضحة من السياق (مثلاً "دبس التعر" هي "دبس التمر").
 - لا تترجم ولا تختصر ولا تعيد الصياغة. إذا كان النص على سطرين فاجمعهما بمسافة.
 
-أين تجد الحقول في المنافيست:
-- driverName: "اسم السائق" يظهر في القسيمة الجانبية (يسار الصفحة، تحت "تسلسل الدخول" و"رقم العجلة") وفي الصف العلوي بجانب "Driver Name". قارن الموضعين؛ القسيمة الجانبية مطبوعة وأوضح عادة.
-- vehicleNumber: "رقم العجلة" مع "المحافظة" من القسيمة الجانبية، وتأكد منه في "رقم المركبة / Vehicle No". الصيغة: الرقم ثم المحافظة، مثل "29181 أربيل". الرقم بالأرقام الإنجليزية فقط.
-- companyName: الاسم في عمود "المرسل / Sender" داخل الجدول (وليس "المرسل إليه / Send To"، وليس الشركة العامة للنقل البري). انسخه كاملاً بكل كلماته وحروفه حتى المختصرات مثل "م م" و"ز".
-- goods: نص عمود "وصف المحتويات / Contents" كاملاً كما هو.
-- direction: "export" إذا ظهر "تصدير" أو "منافيست إصدار" أو "Manifest of Issue"، و"import" إذا ظهر "استيراد"، وإلا "".
+المستند غالباً صورة ممسوحة ضوئياً، وقد يكون **مائلاً أو مدوّراً 90° أو 180°**، وطباعته باهتة على خلفية حمراء فاتحة. دوّر رؤيتك للمستند حتى يصير معتدلاً، ثم اقرأ كل حقل بدقة. لا تُرجِع صفحة فارغة إذا كانت تحوي نموذج منافيست؛ اقرأ كل ما تقدر عليه.
+
+نموذج "منافيست إصدار / Manifest of Issue" (من "الشركة العامة للنقل البري / General Co. for Land Transportation"، بعناوين خضراء ثنائية اللغة). خذ كل حقل من عنوانه:
+- vehicleNumber: حقل "رقم المركبة / Vehicle No" — أرقام إنجليزية فقط (مثل 16887)، وإن وُجدت محافظة بجانبه فأضفها بعد الرقم.
+- driverName: حقل "اسم السائق / Driver Name" — غالباً بخط اليد وباهت؛ اقرأه بتأنٍّ، وإن تعذّر فعلاً فاتركه "" وضعه في uncertain.
+- companyName: حقل "المرسل / Sender" فقط (ليس "المرسل إليه / Send To"، وليس "الشركة العامة للنقل البري"). انسخه كاملاً بكل كلماته.
+- goods: حقل "المحتويات / Contents" (مثل "التين المجفف"، "التبن").
+- declarationNo: رقم حقل "أذن التصدير / L.C" الذي يبدأ غالباً بحرف E (مثل E2919) — انسخ الأرقام فقط بدون الحرف E. وإن لم يظهر هناك فابحث عنه في خانة "For Iraqi Customs purpose / للأغراض الكمركية العراقية" أعلى اليسار. (لمعاملات التصدير.)
+- direction: "export" دائماً لنموذج "منافيست إصدار / Manifest of Issue" (الإصدار = تصدير)؛ و"import" إن كان المستند استيراداً؛ وإلا "".
+
+نمط آخر للمنافيست فيه قسيمة جانبية (يسار الصفحة تحت "تسلسل الدخول" و"رقم العجلة"): خذ منها driverName و vehicleNumber (الرقم ثم المحافظة مثل "29181 أربيل") فهي مطبوعة وأوضح.
 في معاملة الاستيراد: companyName هو المستورد أو المرسل إليه حسب المستند.
 
 نوع آخر من المستندات: "استمارة كشف البضاعة" أو بيان أسيكودا (ترويسة "أسيكودا العراق / ASYCUDA" وحقول مثل "الشركة المرسل" و"رقم البيان / E" و"محتويات البضاعة" و"وكيل الاخراج"). في هذا المستند:
@@ -28,7 +33,7 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 - goods: نص "محتويات البضاعة".
 - direction: "export" (هذه الاستمارة للتصدير؛ تظهر فيها "وكيل الاخراج" و"رقم البيان / E").
 - driverName و vehicleNumber: انسخهما فقط إذا كانا مكتوبين، وإلا اتركهما "" (غالباً يكونان فارغين في هذه الاستمارة) ولا تضعهما في uncertain.
-في المنافيست العادي الذي لا يحوي "رقم البيان" اترك declarationNo = "".
+إذا لم تجد رقم "أذن التصدير / L.C" ولا "رقم البيان" فاترك declarationNo = "".
 
 {{COMPANIES}}
 
@@ -45,29 +50,50 @@ ${list.map(n => '- ' + n).join('\n')}
 matchedCompany: إذا كان المرسل هو نفس شركة من هذه القائمة (حتى لو اختلفت كتابة بسيطة مثل همزة أو "للتجارة العامة") فاكتب اسمها كما هو في القائمة حرفياً، وإلا اتركه "". لا تختر شركة مختلفة لمجرد التشابه في كلمة واحدة.`
 }
 
-export async function scanDocument(event: H3Event, base64: string, mime: string, companyNames: string[] = []): Promise<ScannedTransaction[]> {
-  const cfg = useRuntimeConfig(event) as any
-  const apiKey = String(cfg.anthropicApiKey || '')
-  if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
-  const model = String(cfg.scanModel || 'claude-haiku-5-5')
-  const isPdf = mime === 'application/pdf'
-  const media = isPdf
-    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
-    : { type: 'image', source: { type: 'base64', media_type: mime, data: base64 } }
+async function callModel(apiKey: string, model: string, media: any, promptText: string, timeoutMs: number): Promise<ScannedTransaction[]> {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: [media, { type: 'text', text: PROMPT.replace('{{COMPANIES}}', companiesBlock(companyNames)) }] }] }),
-    signal: AbortSignal.timeout(58000)
+    body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: [media, { type: 'text', text: promptText }] }] }),
+    signal: AbortSignal.timeout(timeoutMs)
   })
   if (!r.ok) {
     const detail = await r.text().catch(() => '')
-    console.warn('[scan] anthropic error', r.status, detail.slice(0, 300))
+    console.warn('[scan] anthropic error', model, r.status, detail.slice(0, 300))
     throw createError({ statusCode: 502, statusMessage: r.status === 401 ? 'مفتاح ANTHROPIC_API_KEY غير صحيح' : 'تعذرت قراءة المستند، حاول مرة أخرى' })
   }
   const payload: any = await r.json()
   const text = (payload?.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('')
   return parseScan(text)
+}
+
+/** قراءة ضعيفة: لم تُقرأ الصفحة إطلاقاً (لا شركة ولا سيارة ولا سائق ولا رقم بيان). */
+function poorRead(list: ScannedTransaction[]) {
+  if (!list.length) return true
+  const t = list[0]
+  return !t.companyName && !t.vehicleNumber && !t.driverName && !t.declarationNo
+}
+
+export async function scanDocument(event: H3Event, base64: string, mime: string, companyNames: string[] = []): Promise<ScannedTransaction[]> {
+  const cfg = useRuntimeConfig(event) as any
+  const apiKey = String(cfg.anthropicApiKey || '')
+  if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
+  const model = String(cfg.scanModel || 'claude-haiku-5-5')
+  const strongModel = String(cfg.scanModelStrong || 'claude-sonnet-5-5')
+  const isPdf = mime === 'application/pdf'
+  const media = isPdf
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
+    : { type: 'image', source: { type: 'base64', media_type: mime, data: base64 } }
+  const promptText = PROMPT.replace('{{COMPANIES}}', companiesBlock(companyNames))
+  let out = await callModel(apiKey, model, media, promptText, 52000)
+  // المنافيست المائل الباهت قد يقرأه النموذج السريع فارغاً؛ أعد المحاولة مرة واحدة بنموذج أقوى.
+  if (poorRead(out) && strongModel && strongModel !== model) {
+    try {
+      const retry = await callModel(apiKey, strongModel, media, promptText + '\nالمحاولة السابقة لم تقرأ أي حقل. هذا منافيست مائل وباهت؛ دوّر رؤيته واقرأ الحقول بعناية فائقة ولا تتركها فارغة.', 45000)
+      if (!poorRead(retry)) out = retry
+    } catch { /* احتفظ بنتيجة النموذج السريع */ }
+  }
+  return out
 }
 
 const FIELDS: ScanField[] = ['companyName', 'driverName', 'vehicleNumber', 'goods']
