@@ -18,7 +18,7 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 
 نموذج "منافيست إصدار / Manifest of Issue" (من "الشركة العامة للنقل البري / General Co. for Land Transportation"، بعناوين خضراء ثنائية اللغة). خذ كل حقل من عنوانه:
 - vehicleNumber: حقل "رقم المركبة / Vehicle No" — أرقام إنجليزية فقط (مثل 16887)، وإن وُجدت محافظة بجانبه فأضفها بعد الرقم.
-- driverName: حقل "اسم السائق / Driver Name" — غالباً بخط اليد وباهت؛ اقرأه بتأنٍّ، وإن تعذّر فعلاً فاتركه "" وضعه في uncertain.
+- driverName: حقل "اسم السائق / Driver Name" — غالباً مكتوب بخط اليد وباهت. اقرأه بأفضل تقديرك حرفاً حرفاً حتى لو كان باهتاً واكتب ما وصلت إليه؛ وإذا بقي جزء غير مؤكد ضع "driverName" في uncertain بدلاً من تركه فارغاً. لا تتركه "" إلا إذا كانت الخانة خالية فعلاً في المستند.
 - companyName: حقل "المرسل / Sender" فقط (ليس "المرسل إليه / Send To"، وليس "الشركة العامة للنقل البري"). انسخه كاملاً بكل كلماته.
 - goods: حقل "وصف المحتويات / Contents" — انسخه حرفياً كما هو مطبوع (مثل "التبن المعفّر"، "التبن"). انتبه جيداً للفرق بين "تبن" و"تين" (الباء مقابل الياء)، ولا تبدّل كلمة بكلمة تشبهها.
 - declarationNo: اتركه "" دائماً في المنافيست. لا تأخذ رقم البيان من حقل "رقم الاعتماد / L.C" ولا من خانة "السلطة الكمركية العراقية". رقم البيان (E) يُقرأ فقط من بيان الأسيكودا (استمارة كشف البضاعة).
@@ -71,7 +71,7 @@ export async function scanDocument(event: H3Event, base64: string, mime: string,
   const cfg = useRuntimeConfig(event) as any
   const apiKey = String(cfg.anthropicApiKey || '')
   if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
-  const model = String(cfg.scanModel || 'claude-sonnet-5-5')
+  const model = String(cfg.scanModel || 'claude-opus-5-5')
   const isPdf = mime === 'application/pdf'
   const media = isPdf
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
@@ -80,9 +80,9 @@ export async function scanDocument(event: H3Event, base64: string, mime: string,
   try {
     return await callModel(apiKey, model, media, promptText, 55000)
   } catch (e) {
-    // إن لم يكن النموذج المختار متاحاً على المفتاح، استخدم نموذجاً مؤكداً حتى لا يتعطل المسح.
-    if (model !== 'claude-haiku-5-5') return await callModel(apiKey, 'claude-haiku-5-5', media, promptText, 50000)
-    throw e
+    // إن لم يكن النموذج المختار متاحاً على المفتاح، انزل لنموذج مؤكد حتى لا يتعطل المسح.
+    const fallback = model === 'claude-sonnet-5-5' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5'
+    try { return await callModel(apiKey, fallback, media, promptText, 50000) } catch { throw e }
   }
 }
 
