@@ -51,6 +51,8 @@ test('company daily fee is charged once: 1 car 65,500, 2 cars 125,500, 3 cars 18
   assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي'), mk('c', 'مراعي')]), 185500)
   assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي'), mk('c', 'وردة السناء')]), 191000)
   assert.equal(total([mk('a', 'مراعي'), mk('b', 'مراعي', '2026-12-20T09:00:00Z')]), 131000, 'a new day charges again')
+  // صيغ مختلفة لكتابة نفس الشركة تُعامل كشركة واحدة (رسم الشركة 5,500 مرة واحدة)
+  assert.equal(total([mk('a', 'شركة طرق الحسام للتجارة'), mk('b', 'طريق الحسام'), mk('c', 'شركة طرق الحسام للتجارة العامة والنقل العام محدودة المسؤوليه')]), 185500, 'name variants = one company fee')
 })
 
 test('recalc applies current prices to today transactions (manager only)', async () => {

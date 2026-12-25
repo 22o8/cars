@@ -41,9 +41,16 @@ export function displayFees(fees: TxFee[] | undefined): TxFee[] {
 
 const dayOf = (iso?: string) => new Date((Date.parse(String(iso || '')) || Date.now()) + 3 * 3600_000).toISOString().slice(0, 10)
 const normName = (s: string) => String(s || '').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase()
-/** مفتاح الشركة في يوم بغداد: كل سيارات نفس الشركة في نفس اليوم مجموعة واحدة. */
+// كلمات عامة لا تميّز الشركة؛ تُحذف حتى تتوحّد صيغ الاسم المختلفة (مثل "شركة طرق الحسام للتجارة" و"طريق الحسام" → "الحسام").
+const COMPANY_STOP = new Set(['شركه', 'مؤسسه', 'مكتب', 'مجموعه', 'للتجاره', 'التجاره', 'العامه', 'العام', 'النقل', 'للنقل', 'لنقل', 'نقل', 'المحدوده', 'المحدود', 'المسؤوليه', 'المسؤولية', 'محدوده', 'محدودة', 'ذمم', 'طرق', 'طريق', 'والنقل', 'وللنقل', 'لل', 'ال', 'ذ', 'م', 'مم', 'و', 'ز'])
+/** الاسم الجوهري للشركة: الرموز المميّزة فقط (بلا كلمات عامة)، مرتّبة، لتوحيد صيغ الاسم. */
+function companyCore(name?: string) {
+  const toks = normName(name || '').split(' ').filter(t => t.length > 1 && !COMPANY_STOP.has(t))
+  return toks.sort().join(' ')
+}
+/** مفتاح الشركة في يوم بغداد: كل سيارات نفس الشركة (مهما اختلفت صيغة كتابة اسمها) في نفس اليوم مجموعة واحدة. */
 export function companyDayKey(t: { companyName?: string; companyId?: string; createdAt?: string }) {
-  return `${dayOf(t.createdAt)}|${normName(t.companyName || '') || t.companyId || ''}`
+  return `${dayOf(t.createdAt)}|${companyCore(t.companyName) || t.companyId || normName(t.companyName || '')}`
 }
 
 /** الرسوم الفعلية: بند "مرة لكل شركة باليوم" يُحسب على أول معاملة للشركة في اليوم فقط،
