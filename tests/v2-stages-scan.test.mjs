@@ -38,6 +38,11 @@ test('scanner output is parsed defensively', () => {
   assert.equal(r.length, 2); assert.equal(r[0].vehicleNumber, '29181 أربيل'); assert.equal(r[1].direction, '')
   const u = parseScan('{"transactions":[{"page":1,"companyName":"شركه","matchedCompany":"شركة مراعي","uncertain":["driverName","hack"]}]}')
   assert.equal(u[0].matchedCompany, 'شركة مراعي'); assert.deepEqual(u[0].uncertain, ['driverName'])
+  // بيان/كشف البضاعة: يُقرأ رقم البيان (E) والاتجاه تصدير، وتبقى الحقول الفارغة فارغة بلا uncertain
+  const b = parseScan('{"transactions":[{"page":1,"companyName":"شركة وردة السناء","goods":"مشروبات غازية","direction":"export","declarationNo":"3280","driverName":"","vehicleNumber":""}]}')
+  assert.equal(b[0].declarationNo, '3280'); assert.equal(b[0].direction, 'export'); assert.equal(b[0].driverName, '')
+  // المنافيست بلا رقم بيان: declarationNo فارغ
+  assert.equal(r[0].declarationNo, '')
   assert.throws(() => parseScan('no json here'))
 })
 

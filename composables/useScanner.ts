@@ -1,6 +1,6 @@
 // قراءة مستندات المعاملة: تقسيم PDF إلى صفحات، وإرسال كل صفحة إلى /api/scan.
 export type ScanField = 'companyName' | 'driverName' | 'vehicleNumber' | 'goods'
-export interface ScanResult { companyName: string; matchedCompany?: string; driverName: string; vehicleNumber: string; goods?: string; direction: 'import' | 'export' | ''; uncertain?: ScanField[]; corrected?: { field: string; from: string }[] }
+export interface ScanResult { companyName: string; matchedCompany?: string; driverName: string; vehicleNumber: string; goods?: string; direction: 'import' | 'export' | ''; declarationNo?: string; uncertain?: ScanField[]; corrected?: { field: string; from: string }[] }
 
 function blobToBase64(blob: Blob) {
   return new Promise<string>((resolve, reject) => {

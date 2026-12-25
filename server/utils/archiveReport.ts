@@ -188,7 +188,7 @@ export async function buildArchivePdf(event: H3Event, o: ArchiveOptions): Promis
       text(withFees ? `مستندات المعاملة ${t.serial || ''}` : `صور تفريغ المعاملة ${t.serial || ''}`, R - 12, y - 18, 13, bold, BRAND, W - 24)
       text(`${dirLabel(t.direction)} · ${baghdadTime(t.createdAt)}`, R - 12, y - 33, 8.5, font, MUTED, W - 24)
       y -= 62
-      const info: [string, string][] = [['الشركة المرسلة', t.companyName], ['السائق', t.driverName], ['رقم السيارة', t.vehicleNumber], ['البضاعة', t.goods], ['رقم الإجراء الموحد', t.unifiedProcedureNo], ['رقم البيان', t.declarationNo]]
+      const info: [string, string][] = [['الشركة المرسلة', t.companyName], ['السائق', t.driverName], ['رقم السيارة', t.vehicleNumber], ['البضاعة', t.goods], ['رقم الإجراء الموحد', t.unifiedProcedureNo], ...(t.direction === 'export' ? ([['رقم البيان', t.declarationNo]] as [string, string][]) : [])]
       for (const [k, v] of info) { if (!v) continue; text(k, R, y, 9, font, MUTED, 120); text(v, R - 130, y, 10, bold, INK, W - 130); y -= 18 }
       y -= 6
       if (withFees) {

@@ -5,7 +5,7 @@ import type { H3Event } from 'h3'
 // الحقول المطلوبة فقط: شركة العميل، اسم السائق، رقم السيارة، والاتجاه إن كان مكتوباً.
 
 export type ScanField = 'companyName' | 'driverName' | 'vehicleNumber' | 'goods'
-export interface ScannedTransaction { corrected?: { field: string; from: string }[]; page: number; companyName: string; matchedCompany: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | ''; uncertain: ScanField[] }
+export interface ScannedTransaction { corrected?: { field: string; from: string }[]; page: number; companyName: string; matchedCompany: string; driverName: string; vehicleNumber: string; goods: string; direction: 'import' | 'export' | ''; declarationNo: string; uncertain: ScanField[] }
 
 // تعليمات دقيقة لقراءة منافيست الشركة العامة للنقل البري: أين يقع كل حقل، والنسخ حرفاً بحرف.
 const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غالباً "منافيست إصدار" من الشركة العامة للنقل البري، أو وصل نقل). كل صفحة معاملة مستقلة.
@@ -22,12 +22,20 @@ const PROMPT = `هذا مستند عراقي لمعاملة كمركية (غال
 - direction: "export" إذا ظهر "تصدير" أو "منافيست إصدار" أو "Manifest of Issue"، و"import" إذا ظهر "استيراد"، وإلا "".
 في معاملة الاستيراد: companyName هو المستورد أو المرسل إليه حسب المستند.
 
+نوع آخر من المستندات: "استمارة كشف البضاعة" أو بيان أسيكودا (ترويسة "أسيكودا العراق / ASYCUDA" وحقول مثل "الشركة المرسل" و"رقم البيان / E" و"محتويات البضاعة" و"وكيل الاخراج"). في هذا المستند:
+- companyName: قيمة خانة "الشركة المرسل".
+- declarationNo: الرقم المكتوب في خانة "رقم البيان / E" بالأرقام الإنجليزية فقط، بدون الحرف E وبدون علامة "/". إن لم يُكتب رقم فاتركه "".
+- goods: نص "محتويات البضاعة".
+- direction: "export" (هذه الاستمارة للتصدير؛ تظهر فيها "وكيل الاخراج" و"رقم البيان / E").
+- driverName و vehicleNumber: انسخهما فقط إذا كانا مكتوبين، وإلا اتركهما "" (غالباً يكونان فارغين في هذه الاستمارة) ولا تضعهما في uncertain.
+في المنافيست العادي الذي لا يحوي "رقم البيان" اترك declarationNo = "".
+
 {{COMPANIES}}
 
 uncertain: ضع فيها فقط الحقل الذي فيه حرف أو رقم لم تستطع قراءته بثقة، أو الذي اختلف فعلاً بين موضعين في المستند. الحقل المقروء بوضوح لا يوضع فيها حتى لو كان على سطرين أو صححت فيه حرفاً مشوّهاً واضح المعنى. الرقم المشطوب عليه ثم المكتوب بجانبه: اعتمد الرقم الظاهر في "رقم المركبة / Vehicle No".
 لا تخمّن: الحقل غير المقروء اتركه "" وضعه في uncertain.
 أعد JSON فقط بدون أي نص آخر بهذا الشكل:
-{"transactions":[{"page":1,"companyName":"","matchedCompany":"","driverName":"","vehicleNumber":"","goods":"","direction":"","uncertain":[]}]}`
+{"transactions":[{"page":1,"companyName":"","matchedCompany":"","driverName":"","vehicleNumber":"","goods":"","direction":"","declarationNo":"","uncertain":[]}]}`
 
 function companiesBlock(names: string[]) {
   const list = [...new Set(names.map(n => String(n || '').trim()).filter(Boolean))].slice(0, 400)
@@ -79,6 +87,7 @@ export function parseScan(text: string): ScannedTransaction[] {
     vehicleNumber: clean(t?.vehicleNumber, 60),
     goods: clean(t?.goods, 200),
     direction: t?.direction === 'export' || t?.direction === 'import' ? t.direction : '',
+    declarationNo: clean(t?.declarationNo, 60),
     uncertain: (Array.isArray(t?.uncertain) ? t.uncertain : []).filter((f: any) => FIELDS.includes(f)) as ScanField[]
   }))
 }

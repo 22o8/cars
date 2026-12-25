@@ -213,7 +213,7 @@ export function useTransactions() {
       direction: input.direction === 'export' ? 'export' : 'import',
       fees: Array.isArray(input.fees) ? input.fees : undefined,
       driverName: input.driverName || '', vehicleNumber: input.vehicleNumber || '', goods: input.goods || '',
-      unifiedProcedureNo: input.unifiedProcedureNo || '', declarationNo: '', notes: input.notes || '',
+      unifiedProcedureNo: input.unifiedProcedureNo || '', declarationNo: input.declarationNo || '', notes: input.notes || '',
       needsVeterinary: !!input.needsVeterinary, needsAgriculture: !!input.needsAgriculture,
       stages: makeStages(input.direction === 'export' ? 'export' : 'import', !!input.needsVeterinary, !!input.needsAgriculture),
       attachments: Array.isArray(input.attachments) ? input.attachments : [], activities: [],
@@ -226,6 +226,31 @@ export function useTransactions() {
 
   /** إنشاء عدة معاملات دفعة واحدة؛ لكل واحدة رقم تسلسلي مستقل. */
   function createMany(inputs: Partial<Transaction>[]) { return inputs.map(input => create(input)) }
+
+  /** إنشاء معاملة مكتملة ومؤرشفة مباشرة: كل المراحل منجزة، وتظهر فوراً في الأرشيف. لمستندات البيان/كشف البضاعة الجاهزة. */
+  function createArchived(input: Partial<Transaction>) {
+    const company = companies.value.find(c => c.id === input.companyId)
+    const direction: 'import' | 'export' = input.direction === 'export' ? 'export' : 'import'
+    const stages = makeStages(direction, !!input.needsVeterinary, !!input.needsAgriculture)
+      .map(s => ({ ...s, status: 'done' as StageStatus, completedAt: now(), completedBy: currentUser.value.name }))
+    const tx: Transaction = {
+      id: rid('t_'), serial: nextSerial(), createdAt: now(), updatedAt: now(),
+      companyId: company?.id || '', companyName: company?.name || '', companyCode: company?.code || '',
+      direction,
+      fees: Array.isArray(input.fees) ? input.fees : undefined,
+      driverName: input.driverName || '', vehicleNumber: input.vehicleNumber || '', goods: input.goods || '',
+      unifiedProcedureNo: input.unifiedProcedureNo || '', declarationNo: input.declarationNo || '', notes: input.notes || '',
+      needsVeterinary: !!input.needsVeterinary, needsAgriculture: !!input.needsAgriculture,
+      stages,
+      attachments: Array.isArray(input.attachments) ? input.attachments : [], activities: [],
+      finance: { invoiceValue: Number(input.finance?.invoiceValue) || 0, tax: Number(input.finance?.tax) || 0, customsFees: Number(input.finance?.customsFees) || 0 },
+      archivedAt: now(), deliveredAt: now()
+    }
+    addActivity(tx, 'إنشاء المعاملة وأرشفتها مباشرة')
+    transactions.value.unshift(tx); saveLocal(); void pushTransaction(tx)
+    return tx
+  }
+  function createManyArchived(inputs: Partial<Transaction>[]) { return inputs.map(createArchived) }
 
   function update(tx: Transaction, action = 'تحديث بيانات المعاملة') {
     addActivity(tx, action); saveLocal(); void pushTransaction(tx)
@@ -315,7 +340,7 @@ export function useTransactions() {
   loadLocal(); startCloudSync()
   return {
     transactions, companies, create, update, persist, setStage, currentStage, totalFees, archiveGrandTotal,
-    completeMany, canComplete, stageRoleMap, reportProblem, resolveProblem, blockedStage, isFinished, createMany, addCompany, updateCompany, removeCompany, resetDemo,
+    completeMany, canComplete, stageRoleMap, reportProblem, resolveProblem, blockedStage, isFinished, createMany, createArchived, createManyArchived, addCompany, updateCompany, removeCompany, resetDemo,
     syncStatus, lastSyncAt, refreshCloud: () => pullCloud(true)
   }
 }

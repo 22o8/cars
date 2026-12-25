@@ -76,7 +76,7 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
     <div><span>المرحلة المختارة</span><strong>{{current?.label || 'مكتملة'}}</strong><StatusBadge v-if="current" :status="current.status"/></div>
     <div><span>التقدم</span><strong>{{progressPct}}%</strong><small>{{doneStages}} من {{tx.stages.length}} مراحل</small></div>
     <div><span>رقم الإجراء</span><strong>{{tx.unifiedProcedureNo||'—'}}</strong><small>الإجراء الموحد</small></div>
-    <div><span>رقم البيان</span><strong>{{tx.declarationNo||'—'}}</strong><small>ASYCUDA</small></div>
+    <div v-if="tx.direction==='export'"><span>رقم البيان</span><strong>{{tx.declarationNo||'—'}}</strong><small>ASYCUDA</small></div>
     <div><span>المرفقات</span><strong>{{fileCount}}</strong><small>ملف من الأقسام</small></div>
   </section>
 
@@ -96,8 +96,8 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
       </template>
 
       <template v-else-if="current?.key==='asycuda'">
-        <div class="task-callout"><b>بيان ASYCUDA</b><p>رقم البيان اختياري. بعد إنجاز الأسكودة يصل إشعار لكل المخلّصين.</p></div>
-        <div class="field"><label>رقم البيان</label><input v-model="tx.declarationNo" class="input big-input ltr-field" placeholder="رقم البيان"></div>
+        <div class="task-callout"><b>بيان ASYCUDA</b><p>بعد إنجاز الأسكودة يصل إشعار لكل المخلّصين.<template v-if="tx.direction==='export'"> رقم البيان يُسجّل لمعاملات التصدير.</template></p></div>
+        <div v-if="tx.direction==='export'" class="field"><label>رقم البيان E</label><input v-model="tx.declarationNo" class="input big-input ltr-field" placeholder="رقم البيان"></div>
       </template>
 
       <template v-else-if="current?.key==='archive'">
@@ -133,7 +133,7 @@ async function downloadMerged(){if(!mergedFile.value)await rebuildMerged(false);
     </main>
 
     <aside class="tx-side-stack">
-      <section class="card tx-data-card"><div class="card-title-line"><h3>بيانات المعاملة</h3><span>قابلة للتعديل</span></div><div class="compact-details tx-data-list"><div><small>الشركة</small><b>{{tx.companyName}}</b></div><div><small>رمز الشركة</small><b>{{tx.companyCode||'—'}}</b></div><div><small>السائق</small><input v-model="tx.driverName" class="input compact"></div><div><small>رقم السيارة</small><input v-model="tx.vehicleNumber" class="input compact ltr-field"></div><div><small>البضاعة</small><input v-model="tx.goods" class="input compact"></div><div><small>الإجراء الموحد</small><b class="mono-value">{{tx.unifiedProcedureNo||'—'}}</b></div><div><small>رقم البيان</small><b class="mono-value">{{tx.declarationNo||'—'}}</b></div></div></section>
+      <section class="card tx-data-card"><div class="card-title-line"><h3>بيانات المعاملة</h3><span>قابلة للتعديل</span></div><div class="compact-details tx-data-list"><div><small>الشركة</small><b>{{tx.companyName}}</b></div><div><small>رمز الشركة</small><b>{{tx.companyCode||'—'}}</b></div><div><small>السائق</small><input v-model="tx.driverName" class="input compact"></div><div><small>رقم السيارة</small><input v-model="tx.vehicleNumber" class="input compact ltr-field"></div><div><small>البضاعة</small><input v-model="tx.goods" class="input compact"></div><div><small>الإجراء الموحد</small><b class="mono-value">{{tx.unifiedProcedureNo||'—'}}</b></div><div v-if="tx.direction==='export'"><small>رقم البيان</small><b class="mono-value">{{tx.declarationNo||'—'}}</b></div></div></section>
       <section class="card tx-data-card"><div class="card-title-line"><h3>الرسوم</h3><span>{{formatIQD(feesTotal(txFeeList))}}</span></div>
         <div class="compact-details tx-data-list"><div v-for="f in displayFees(txFeeList)" :key="f.id"><small>{{f.name}}</small><b>{{formatIQD(f.amount)}}</b></div><div v-if="!txFeeList.length"><small>لا توجد رسوم محسوبة</small></div></div>
         <div v-if="optionalItems.length" class="fee-toggles"><label v-for="o in optionalItems" :key="o.id"><input type="checkbox" :checked="txFeeList.some(f=>f.id===o.id)" @change="toggleOptional(o.id,($event.target as HTMLInputElement).checked)"> {{o.name}} ({{formatIQD(o.amount)}})</label></div>

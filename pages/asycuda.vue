@@ -70,7 +70,7 @@ function finishSelected(){
           <button class="copy-field" @click="copy(t.vehicleNumber,'رقم السيارة')"><small>السيارة</small><b>{{t.vehicleNumber}}</b><span>نسخ</span></button>
           <button class="copy-field wide-copy" @click="copy(t.goods,'البضاعة')"><small>البضاعة</small><b>{{t.goods}}</b><span>نسخ</span></button>
         </div>
-        <div class="asycuda-declaration declaration-v2"><label>رقم البيان <small>اختياري</small></label><input v-model="t.declarationNo" class="input input-lg" placeholder="رقم البيان"><div><button class="btn mini ghost" @click="copyAll(t)">نسخ الكل</button><button class="btn mini" @click="save(t)">حفظ</button><button class="btn primary mini" @click="finish(t)">تم إنجاز الأسكودة ✓</button></div></div>
+        <div class="asycuda-declaration declaration-v2"><template v-if="t.direction==='export'"><label>رقم البيان E <small>اختياري</small></label><input v-model="t.declarationNo" class="input input-lg" placeholder="رقم البيان"></template><div><button class="btn mini ghost" @click="copyAll(t)">نسخ الكل</button><button class="btn mini" @click="save(t)">حفظ</button><button class="btn primary mini" @click="finish(t)">تم إنجاز الأسكودة ✓</button></div></div>
       </article>
       <div v-if="!queue.length" class="empty empty-v2"><b>لا توجد معاملات بانتظار الأسكودة</b><span>أي معاملة تصل لهذه المرحلة ستظهر هنا تلقائياً.</span></div>
     </div>
