@@ -146,7 +146,7 @@ function submitArchived() {
 }
 
 // ---------- سكنر جماعي ومسودات ----------
-interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; declarationNo?: string; direction: TransactionDirection; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; declarationNo?: string; direction: TransactionDirection; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>; attachment?: { id: string; name: string; mime: string; size: number }; attachments?: { id: string; name: string; mime: string; size: number }[]; createdAt: string; createdBy: string }
 const drafts = ref<Draft[]>([])
 const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
@@ -172,6 +172,9 @@ async function batchUpload(e: Event) {
     for (const f of files) {
       let docs: { blob: Blob; name: string; mime: string }[] = []
       try { docs = await splitIntoDocuments(f) } catch { batchItems.value.push({ name: f.name, state: 'err', msg: 'ملف تالف أو غير مدعوم' }); continue }
+      // صفحات مستند واحد تُجمَّع في مسودة واحدة: صفحة فيها رقم سيارة (منافيست) أو رقم بيان مختلف تبدأ مستنداً جديداً؛
+      // والصفحة بلا سيارة وبلا بيان جديد تُلحَق بالمستند السابق (تكملة البيان متعدد الصفحات).
+      let current: any = null
       for (const d of docs) {
         const item = reactive({ name: d.name, state: 'run' as 'run' | 'ok' | 'err', msg: 'جاري القراءة…' })
         batchItems.value.push(item)
@@ -180,13 +183,28 @@ async function batchUpload(e: Event) {
           let r: any = {}
           try { r = (await scan(d.blob, d.mime, hints))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
           const company = findCompany(r.matchedCompany, r.companyName)
-          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', declarationNo: r.declarationNo || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], scanned: rawOf(r), corrected: correctedOf(r), attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          const fileMeta = { id: att.id, name: att.name, mime: att.mime, size: att.size }
+          const hasVehicle = !!(r.vehicleNumber && String(r.vehicleNumber).trim())
+          const hasDecl = !!(r.declarationNo && String(r.declarationNo).trim())
+          const startNew = !current || hasVehicle || (hasDecl && current.declarationNo !== r.declarationNo)
+          if (startNew) {
+            current = { companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', declarationNo: r.declarationNo || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], scanned: rawOf(r), corrected: correctedOf(r), attachments: [fileMeta] }
+            made.push(current)
+            item.state = (r.driverName || r.vehicleNumber || r.companyName || r.declarationNo) ? 'ok' : 'err'
+            if (item.state === 'ok') item.msg = [r.companyName, r.driverName, r.vehicleNumber, r.declarationNo && ('بيان ' + r.declarationNo)].filter(Boolean).join(' · ')
+            else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
+          } else {
+            current.attachments.push(fileMeta)
+            if (!current.companyId && company) { current.companyId = company.id; current.companyName = company.name }
+            if (!current.scannedCompanyName && r.companyName) current.scannedCompanyName = r.companyName
+            if (!current.goods && r.goods) current.goods = r.goods
+            if (!current.declarationNo && hasDecl) current.declarationNo = r.declarationNo
+            if (!current.driverName && r.driverName) current.driverName = r.driverName
+            item.state = 'ok'; item.msg = 'صفحة مُلحقة بالمستند السابق'
+          }
           if (r.driverName) hints.driverName.push(r.driverName)
           if (r.goods) hints.goods.push(r.goods)
           if (r.driverName && r.vehicleNumber) hints.pairs.push({ vehicleNumber: r.vehicleNumber, driverName: r.driverName })
-          item.state = (r.driverName || r.vehicleNumber || r.companyName || r.declarationNo) ? 'ok' : 'err'
-          if (item.state === 'ok') item.msg = [r.companyName, r.driverName, r.vehicleNumber, r.declarationNo && ('بيان ' + r.declarationNo)].filter(Boolean).join(' · ')
-          else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
         } catch { item.state = 'err'; item.msg = 'تعذر رفع الملف' }
       }
     }
@@ -198,14 +216,23 @@ async function batchUpload(e: Event) {
 
 function reviewed(d: Draft, field: string) { d.uncertain = (d.uncertain || []).filter(x => x !== field); void saveDraftEdit(d) }
 async function saveDraftEdit(d: Draft) { try { await $fetch('/api/drafts', { method: 'POST', body: d }) } catch {} }
+function draftAttachments(d: Draft) { return (d.attachments && d.attachments.length) ? d.attachments : (d.attachment ? [d.attachment] : []) }
+/** المسودة تحتاج تعديل: شركة غير مطابقة، أو حقل غير مؤكد، أو منافيست بلا سيارة/سائق. */
+function draftIncomplete(d: Draft) {
+  if (!d.companyId) return true
+  if (d.uncertain && d.uncertain.length) return true
+  const isBayan = !!(d.declarationNo && d.declarationNo.trim())
+  if (!isBayan) { if (!d.vehicleNumber || !d.vehicleNumber.trim()) return true; if (!d.driverName || !d.driverName.trim()) return true }
+  return false
+}
 async function createFromDraft(d: Draft) {
   if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
   if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
-  if (!d.driverName.trim() || !d.vehicleNumber.trim()) return alert('أكمل اسم السائق ورقم السيارة')
-  if (!d.attachment) return alert('المسودة بلا ملف مرفق')
+  const atts = draftAttachments(d)
+  if (!atts.length) return alert('المسودة بلا ملف مرفق')
   await fees.load()
   createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '', declarationNo: d.direction === 'export' ? (d.declarationNo || '') : '', fees: fees.feesFor(d.direction),
-    attachments: [{ ...d.attachment, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
+    attachments: atts.map(a => ({ ...a, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy })) }])
   void learn(d.scanned, { driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: (d.goods || '').trim() })
   await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
   drafts.value = drafts.value.filter(x => x.id !== d.id)
@@ -214,11 +241,12 @@ async function createFromDraft(d: Draft) {
 async function createFromDraftArchived(d: Draft) {
   if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
   if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
-  if (!d.attachment) return alert('المسودة بلا ملف مرفق')
+  const atts = draftAttachments(d)
+  if (!atts.length) return alert('المسودة بلا ملف مرفق')
   await fees.load()
   createManyArchived([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '',
     declarationNo: d.direction === 'export' ? (d.declarationNo || '') : '', fees: fees.feesFor(d.direction),
-    attachments: [{ ...d.attachment, category: 'archive-scan', stageKey: 'archive', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
+    attachments: atts.map(a => ({ ...a, category: 'archive-scan', stageKey: 'archive', createdAt: d.createdAt, uploadedBy: d.createdBy })) }])
   void learn(d.scanned, { driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: (d.goods || '').trim() })
   await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
   drafts.value = drafts.value.filter(x => x.id !== d.id)
@@ -318,7 +346,8 @@ function addDraftCompany(d: Draft) {
       <div class="form-section-head"><div><span>02</span><div><h2>المسودات ({{ drafts.length }})</h2><p>{{ isAdmin ? 'راجع كل مسودة ثم أنشئ معاملتها.' : 'بانتظار مراجعة مدير النظام وإنشائها.' }}</p></div></div></div>
       <div class="tx-rows">
         <article v-for="d in drafts" :key="d.id" class="tx-row-card">
-          <div class="tx-row-head"><b>{{ d.attachment?.name || 'مسودة' }}</b><button v-if="d.attachment" class="btn ghost mini" @click="openFile(d.attachment.id)">عرض المستند</button></div>
+          <div class="tx-row-head"><b>{{ draftAttachments(d)[0]?.name || 'مسودة' }}<small v-if="draftAttachments(d).length > 1"> · {{ draftAttachments(d).length }} صفحات</small></b><button v-if="draftAttachments(d).length" class="btn ghost mini" @click="openFile(draftAttachments(d)[0].id)">عرض المستند</button></div>
+          <div v-if="draftIncomplete(d)" class="notice danger" style="margin:0 0 10px">⚠ تحتاج مراجعة وتعديل قبل الإنشاء — راجع الحقول الناقصة مع المستند.</div>
           <div class="form-grid create-grid">
             <div class="field" :class="{ 'needs-review': d.uncertain?.includes('companyName') }"><label>الشركة</label><select v-model="d.companyId" class="input" :disabled="!isAdmin" @change="reviewed(d, 'companyName')"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{ c.name }}</option></select>
               <small v-if="!d.companyId && d.scannedCompanyName" class="scan-hint-inline">المقروء: {{ d.scannedCompanyName }} <button v-if="isAdmin && canSee('companies')" type="button" class="btn mini" @click="addDraftCompany(d)">إضافة كشركة</button></small></div>

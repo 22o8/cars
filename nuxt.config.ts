@@ -32,7 +32,7 @@ export default defineNuxtConfig({
     bootstrapSecret: process.env.TARABIL_BOOTSTRAP_SECRET || '',
     // مفتاح Anthropic لسكنر المستندات (على الخادم فقط).
     anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
-    scanModel: process.env.TARABIL_SCAN_MODEL || 'claude-opus-5-5',
+    scanModel: process.env.TARABIL_SCAN_MODEL || 'claude-sonnet-5-5',
     // إشعارات الهاتف: اختيارية؛ بدونها تُنشأ المفاتيح تلقائياً وتُحفظ في Redis.
     vapidPublicKey: process.env.TARABIL_VAPID_PUBLIC_KEY || '',
     vapidPrivateKey: process.env.TARABIL_VAPID_PRIVATE_KEY || '',

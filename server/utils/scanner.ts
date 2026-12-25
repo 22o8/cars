@@ -71,7 +71,7 @@ export async function scanDocument(event: H3Event, base64: string, mime: string,
   const cfg = useRuntimeConfig(event) as any
   const apiKey = String(cfg.anthropicApiKey || '')
   if (!apiKey) throw createError({ statusCode: 503, statusMessage: 'السكنر غير مفعّل: أضف ANTHROPIC_API_KEY في إعدادات Vercel' })
-  const model = String(cfg.scanModel || 'claude-opus-5-5')
+  const model = String(cfg.scanModel || 'claude-sonnet-5-5')
   const isPdf = mime === 'application/pdf'
   const media = isPdf
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } }
