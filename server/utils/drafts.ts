@@ -5,7 +5,7 @@ import { assertTenantId } from './tenant'
 
 // مسودات المعاملات من السكنر الجماعي. لكل شركة تخليص قائمتها.
 export interface TransactionDraft {
-  id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods: string; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>
+  id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods: string; declarationNo?: string; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>
   direction: 'import' | 'export'; attachment?: { id: string; name: string; mime: string; size: number }
   createdAt: string; createdBy: string
 }
@@ -26,7 +26,7 @@ export async function saveDraft(event: H3Event, tenantId: string, input: any, by
   const a = input?.attachment
   const draft: TransactionDraft = {
     id, companyId: clean(input?.companyId, 80), companyName: clean(input?.companyName, 200), scannedCompanyName: clean(input?.scannedCompanyName, 200),
-    driverName: clean(input?.driverName, 120), vehicleNumber: clean(input?.vehicleNumber, 60), goods: clean(input?.goods, 200),
+    driverName: clean(input?.driverName, 120), vehicleNumber: clean(input?.vehicleNumber, 60), goods: clean(input?.goods, 200), declarationNo: clean(input?.declarationNo, 60),
     direction: input?.direction === 'export' ? 'export' : 'import',
     scanned: pickFields(input?.scanned), corrected: pickFields(input?.corrected),
     uncertain: (Array.isArray(input?.uncertain) ? input.uncertain : []).filter((f: any) => ['companyName', 'driverName', 'vehicleNumber', 'goods'].includes(f)),

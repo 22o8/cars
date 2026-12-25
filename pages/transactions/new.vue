@@ -26,14 +26,14 @@ const perVehicle = computed(() => feesTotal(previewFees.value.filter(f => !f.per
 const perCompany = computed(() => companyPaidToday.value ? 0 : feesTotal(previewFees.value.filter(f => f.perCompany)))
 const previewTotal = computed(() => perVehicle.value * rows.value.length + perCompany.value)
 
-const mode = ref<'single' | 'batch' | 'direct'>('single')
+const mode = ref<'single' | 'batch'>('single')
 const toast = ref('')
 function notify(s: string) { toast.value = s; setTimeout(() => toast.value = '', 2800) }
 
 // ---------- معاملة واحدة / عدد معاملات لنفس الشركة ----------
-interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; files: Attachment[]; scanning: boolean; scanMsg: string; uncertain: string[]; scanned?: Record<string, string>; corrected: Record<string, string> }
+interface Row { key: number; driverName: string; vehicleNumber: string; goods: string; declarationNo: string; files: Attachment[]; scanning: boolean; scanMsg: string; uncertain: string[]; scanned?: Record<string, string>; corrected: Record<string, string> }
 let rowSeq = 0
-const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', files: [], scanning: false, scanMsg: '', uncertain: [], corrected: {} })
+const newRow = (): Row => ({ key: ++rowSeq, driverName: '', vehicleNumber: '', goods: '', declarationNo: '', files: [], scanning: false, scanMsg: '', uncertain: [], corrected: {} })
 const form = reactive({ companyId: '', direction: '' as '' | TransactionDirection, unifiedProcedureNo: '', notes: '', needsVeterinary: false, needsAgriculture: false })
 const rows = ref<Row[]>([newRow()])
 const count = ref(1)
@@ -83,6 +83,7 @@ async function addFilesToRow(row: Row, e: Event, doScan: boolean) {
           if (first.vehicleNumber) row.vehicleNumber = first.vehicleNumber
           if (first.goods && !row.goods) row.goods = first.goods
           if (first.direction && !form.direction) form.direction = first.direction
+          if (first.declarationNo) row.declarationNo = first.declarationNo
           applyCompany(first.companyName, first.matchedCompany || '')
           row.uncertain = (first.uncertain || []).filter(f => f !== 'companyName')
           row.scanned = rawOf(first); row.corrected = correctedOf(first)
@@ -126,8 +127,26 @@ function submit() {
   else { notify(`تم إنشاء ${created.length} معاملات`); router.push('/transactions') }
 }
 
+/** أرشفة مباشرة: تُنشأ المعاملة مكتملة وتدخل الأرشيف فوراً. للبيانات الجاهزة؛ السائق والسيارة اختياريان. */
+function submitArchived() {
+  if (!form.companyId) return alert('اختر شركة العميل')
+  if (!form.direction) return alert('اختر نوع المعاملة: استيراد أو تصدير')
+  const noFile = rows.value.findIndex(r => !r.files.length)
+  if (noFile >= 0) return alert(`ارفع صورة أو PDF للمعاملة ${noFile + 1}`)
+  for (const r of rows.value) void learn(r.scanned, { driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim() })
+  const created = createManyArchived(rows.value.map(r => ({
+    companyId: form.companyId, direction: form.direction as TransactionDirection,
+    driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim(),
+    declarationNo: form.direction === 'export' ? r.declarationNo.trim() : '', notes: form.notes,
+    attachments: r.files.map(f => ({ ...f, category: 'archive-scan', stageKey: 'archive' })),
+    fees: fees.feesFor(form.direction as TransactionDirection, optionalFees.value)
+  })))
+  notify(`تمت أرشفة ${created.length} معاملة مباشرة`)
+  router.push('/archive')
+}
+
 // ---------- سكنر جماعي ومسودات ----------
-interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; direction: TransactionDirection; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
+interface Draft { id: string; companyId: string; companyName: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods?: string; declarationNo?: string; direction: TransactionDirection; uncertain?: string[]; scanned?: Record<string, string>; corrected?: Record<string, string>; attachment?: { id: string; name: string; mime: string; size: number }; createdAt: string; createdBy: string }
 const drafts = ref<Draft[]>([])
 const batchDirection = ref<TransactionDirection>('export')
 const batchItems = ref<{ name: string; state: 'wait' | 'run' | 'ok' | 'err'; msg: string }[]>([])
@@ -161,12 +180,12 @@ async function batchUpload(e: Event) {
           let r: any = {}
           try { r = (await scan(d.blob, d.mime, hints))[0] || {} } catch (err: any) { item.msg = err?.data?.statusMessage || 'تعذرت القراءة' }
           const company = findCompany(r.matchedCompany, r.companyName)
-          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], scanned: rawOf(r), corrected: correctedOf(r), attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
+          made.push({ companyId: company?.id || '', companyName: company?.name || '', scannedCompanyName: r.companyName || '', driverName: r.driverName || '', vehicleNumber: r.vehicleNumber || '', goods: r.goods || '', declarationNo: r.declarationNo || '', direction: r.direction || batchDirection.value, uncertain: r.uncertain || [], scanned: rawOf(r), corrected: correctedOf(r), attachment: { id: att.id, name: att.name, mime: att.mime, size: att.size } })
           if (r.driverName) hints.driverName.push(r.driverName)
           if (r.goods) hints.goods.push(r.goods)
           if (r.driverName && r.vehicleNumber) hints.pairs.push({ vehicleNumber: r.vehicleNumber, driverName: r.driverName })
-          item.state = r.driverName || r.vehicleNumber ? 'ok' : 'err'
-          if (item.state === 'ok') item.msg = [r.driverName, r.vehicleNumber].filter(Boolean).join(' · ')
+          item.state = (r.driverName || r.vehicleNumber || r.companyName || r.declarationNo) ? 'ok' : 'err'
+          if (item.state === 'ok') item.msg = [r.companyName, r.driverName, r.vehicleNumber, r.declarationNo && ('بيان ' + r.declarationNo)].filter(Boolean).join(' · ')
           else if (item.msg.startsWith('جاري')) item.msg = 'لم تُقرأ الحقول؛ أكملها في المسودة'
         } catch { item.state = 'err'; item.msg = 'تعذر رفع الملف' }
       }
@@ -185,12 +204,25 @@ async function createFromDraft(d: Draft) {
   if (!d.driverName.trim() || !d.vehicleNumber.trim()) return alert('أكمل اسم السائق ورقم السيارة')
   if (!d.attachment) return alert('المسودة بلا ملف مرفق')
   await fees.load()
-  createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '', fees: fees.feesFor(d.direction),
+  createMany([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '', declarationNo: d.direction === 'export' ? (d.declarationNo || '') : '', fees: fees.feesFor(d.direction),
     attachments: [{ ...d.attachment, category: 'transaction-doc', stageKey: 'created', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
   void learn(d.scanned, { driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: (d.goods || '').trim() })
   await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
   drafts.value = drafts.value.filter(x => x.id !== d.id)
   notify('تم إنشاء المعاملة')
+}
+async function createFromDraftArchived(d: Draft) {
+  if (!d.companyId && d.scannedCompanyName) { const m = matchCompany(d.scannedCompanyName, companies.value); if (m) d.companyId = m.id }
+  if (!d.companyId) return alert('اختر شركة العميل لهذه المسودة')
+  if (!d.attachment) return alert('المسودة بلا ملف مرفق')
+  await fees.load()
+  createManyArchived([{ companyId: d.companyId, direction: d.direction, driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: d.goods || '',
+    declarationNo: d.direction === 'export' ? (d.declarationNo || '') : '', fees: fees.feesFor(d.direction),
+    attachments: [{ ...d.attachment, category: 'archive-scan', stageKey: 'archive', createdAt: d.createdAt, uploadedBy: d.createdBy }] }])
+  void learn(d.scanned, { driverName: d.driverName.trim(), vehicleNumber: d.vehicleNumber.trim(), goods: (d.goods || '').trim() })
+  await $fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })
+  drafts.value = drafts.value.filter(x => x.id !== d.id)
+  notify('تمت أرشفة المعاملة مباشرة')
 }
 async function rejectDraft(d: Draft) {
   if (!confirm('حذف هذه المسودة؟')) return
@@ -203,63 +235,7 @@ function addDraftCompany(d: Draft) {
   // كل المسودات التي تحمل نفس الاسم تُربط بنفس الشركة.
   for (const x of drafts.value) if (!x.companyId && x.scannedCompanyName && matchCompany(x.scannedCompanyName, [c])) { x.companyId = c.id; void saveDraftEdit(x) }
 }
-// ---------- أرشفة مباشرة: رفع بيان/كشف البضاعة → قراءة → معاملة مؤرشفة فوراً ----------
-interface DirectRow { key: number; file: Attachment | null; companyId: string; scannedCompanyName: string; driverName: string; vehicleNumber: string; goods: string; direction: TransactionDirection; declarationNo: string; uncertain: string[]; scanned?: Record<string, string>; corrected: Record<string, string>; scanning: boolean; msg: string }
-const directRows = ref<DirectRow[]>([])
-const directBusy = ref(false)
-async function directUpload(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files || []); input.value = ''
-  if (!files.length) return
-  directBusy.value = true
-  try {
-    for (const f of files) {
-      let docs: { blob: Blob; name: string; mime: string }[] = []
-      try { docs = await splitIntoDocuments(f) } catch { continue }
-      for (const d of docs) {
-        const row: DirectRow = reactive({ key: ++rowSeq, file: null, companyId: '', scannedCompanyName: '', driverName: '', vehicleNumber: '', goods: '', direction: 'export' as TransactionDirection, declarationNo: '', uncertain: [], corrected: {}, scanning: true, msg: 'جاري القراءة…' })
-        directRows.value.push(row)
-        try {
-          const att = await attach(d.blob, d.name, d.mime)
-          att.category = 'archive-scan'; att.stageKey = 'archive'
-          row.file = att
-          const r: any = (await scan(d.blob, d.mime))[0] || {}
-          const company = findCompany(r.matchedCompany, r.companyName)
-          row.companyId = company?.id || ''
-          row.scannedCompanyName = r.companyName || ''
-          row.driverName = r.driverName || ''
-          row.vehicleNumber = r.vehicleNumber || ''
-          row.goods = r.goods || ''
-          row.direction = (r.direction || 'export') as TransactionDirection
-          row.declarationNo = r.declarationNo || ''
-          row.uncertain = r.uncertain || []
-          row.scanned = rawOf(r); row.corrected = correctedOf(r)
-          row.msg = r.declarationNo ? `تمت القراءة. رقم البيان: ${r.declarationNo}` : 'تمت القراءة. راجع الحقول.'
-        } catch (err: any) { row.msg = err?.data?.statusMessage || 'تعذرت القراءة؛ أكمل الحقول يدوياً.' }
-        finally { row.scanning = false }
-      }
-    }
-  } finally { directBusy.value = false }
-}
-function removeDirectRow(key: number) { directRows.value = directRows.value.filter(r => r.key !== key) }
-async function createDirect() {
-  const list = directRows.value
-  if (!list.length) return alert('ارفع ملف البيان أولاً')
-  const bad = list.findIndex(r => !r.companyId || !r.file)
-  if (bad >= 0) return alert(`اختر شركة العميل للصف ${bad + 1}`)
-  await fees.load()
-  const made = createManyArchived(list.map(r => ({
-    companyId: r.companyId, direction: r.direction,
-    driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim(),
-    declarationNo: r.direction === 'export' ? r.declarationNo.trim() : '',
-    attachments: r.file ? [r.file] : [],
-    fees: fees.feesFor(r.direction)
-  })))
-  for (const r of list) void learn(r.scanned, { driverName: r.driverName.trim(), vehicleNumber: r.vehicleNumber.trim(), goods: r.goods.trim() })
-  directRows.value = []
-  notify(`تمت أرشفة ${made.length} معاملة مباشرة`)
-  router.push('/archive')
-}
+
 </script>
 
 <template>
@@ -298,6 +274,7 @@ async function createDirect() {
             <div class="field" :class="{ 'needs-review': r.uncertain.includes('driverName') }"><label>اسم السائق <em>مطلوب</em><small v-if="r.corrected.driverName" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.driverName">صُحح تلقائياً</small></label><input v-model="r.driverName" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'driverName')"></div>
             <div class="field" :class="{ 'needs-review': r.uncertain.includes('vehicleNumber') }"><label>رقم السيارة <em>مطلوب</em><small v-if="r.corrected.vehicleNumber" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.vehicleNumber">صُحح تلقائياً</small></label><input v-model="r.vehicleNumber" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'vehicleNumber')"></div>
             <div class="field" :class="{ 'needs-review': r.uncertain.includes('goods') }"><label>البضاعة <span>اختياري</span><small v-if="r.corrected.goods" class="auto-fixed" :title="'قرأ السكنر: ' + r.corrected.goods">صُحح تلقائياً</small></label><input v-model="r.goods" class="input" autocomplete="off" @input="r.uncertain = r.uncertain.filter(x => x !== 'goods')"></div>
+            <div v-if="form.direction === 'export'" class="field"><label>رقم البيان E <span>اختياري</span></label><input v-model="r.declarationNo" class="input ltr-field" placeholder="رقم البيان"></div>
           </div>
           <div class="row-files">
             <button v-for="f in r.files" :key="f.id" type="button" class="file-chip" @click="openFile(f.id)">{{ f.mime === 'application/pdf' ? 'PDF' : 'صورة' }} · {{ f.name }}<span @click.stop="removeFile(r, f.id)">×</span></button>
@@ -324,7 +301,7 @@ async function createDirect() {
         <div class="fee-preview"><span v-for="f in previewFees.filter(x => !x.perCompany)" :key="f.id">{{ f.name }}: <b>{{ formatIQD(f.amount) }}</b></span><strong>المجموع: {{ formatIQD(previewTotal) }}</strong></div>
       </template>
       <div class="field notes-field"><label>ملاحظات <span>اختياري</span></label><textarea v-model="form.notes" class="input" rows="2"></textarea></div>
-      <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn primary large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submit">{{ rows.length > 1 ? `إنشاء ${rows.length} معاملات` : 'إنشاء المعاملة' }}</button></div>
+      <div class="create-actions"><NuxtLink to="/transactions" class="btn ghost">إلغاء</NuxtLink><button class="btn ghost large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submitArchived">أرشفة مباشرة</button><button class="btn primary large" type="button" :disabled="rows.some(r=>r.scanning)" @click="submit">{{ rows.length > 1 ? `إنشاء ${rows.length} معاملات` : 'إنشاء المعاملة' }}</button></div>
     </main>
 
     <main v-else-if="mode === 'batch'" class="card create-form-card">
@@ -349,34 +326,12 @@ async function createDirect() {
             <div class="field" :class="{ 'needs-review': d.uncertain?.includes('driverName') }"><label>اسم السائق<small v-if="d.corrected?.driverName" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.driverName">صُحح تلقائياً</small></label><input v-model="d.driverName" class="input" :disabled="!isAdmin" @change="reviewed(d, 'driverName')"></div>
             <div class="field" :class="{ 'needs-review': d.uncertain?.includes('vehicleNumber') }"><label>رقم السيارة<small v-if="d.corrected?.vehicleNumber" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.vehicleNumber">صُحح تلقائياً</small></label><input v-model="d.vehicleNumber" class="input" :disabled="!isAdmin" @change="reviewed(d, 'vehicleNumber')"></div>
             <div class="field" :class="{ 'needs-review': d.uncertain?.includes('goods') }"><label>البضاعة<small v-if="d.corrected?.goods" class="auto-fixed" :title="'قرأ السكنر: ' + d.corrected.goods">صُحح تلقائياً</small></label><input v-model="d.goods" class="input" :disabled="!isAdmin" @change="reviewed(d, 'goods')"></div>
+            <div v-if="d.direction === 'export'" class="field"><label>رقم البيان E</label><input v-model="d.declarationNo" class="input ltr-field" :disabled="!isAdmin" @change="saveDraftEdit(d)"></div>
           </div>
-          <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
+          <div v-if="isAdmin" class="create-actions draft-actions"><button class="btn danger mini" @click="rejectDraft(d)">حذف</button><button class="btn ghost" @click="createFromDraftArchived(d)">أرشفة مباشرة</button><button class="btn primary" @click="createFromDraft(d)">إنشاء المعاملة</button></div>
         </article>
         <div v-if="!drafts.length" class="empty-state compact"><b>لا توجد مسودات</b><span>المسودات تظهر هنا بعد رفع الملفات.</span></div>
       </div>
-    </main>
-
-    <main v-else-if="mode === 'direct'" class="card create-form-card">
-      <div class="form-section-head"><div><span>01</span><div><h2>أرشفة مباشرة من البيان</h2><p>ارفع استمارة كشف البضاعة أو بيان الأسكودة. يُقرأ تلقائياً وتُنشأ معاملة مكتملة تدخل الأرشيف مباشرة.</p></div></div></div>
-      <div class="batch-bar">
-        <label class="btn primary large" :class="{disabled: directBusy}">{{ directBusy ? 'جاري القراءة…' : 'رفع ملف البيان' }}<input type="file" accept="application/pdf,image/*" multiple hidden :disabled="directBusy" @change="directUpload"></label>
-      </div>
-      <div class="tx-rows">
-        <article v-for="r in directRows" :key="r.key" class="tx-row-card">
-          <div class="tx-row-head"><b>{{ r.file?.name || 'بيان' }}</b><div class="scan-actions"><button v-if="r.file" class="btn ghost mini" @click="openFile(r.file.id)">عرض المستند</button><button class="btn danger mini" @click="removeDirectRow(r.key)">حذف</button></div></div>
-          <p v-if="r.msg" class="scan-msg" :class="{busy:r.scanning}">{{ r.msg }}</p>
-          <div class="form-grid create-grid">
-            <div class="field"><label>الشركة <em>مطلوب</em></label><select v-model="r.companyId" class="input"><option value="">اختر الشركة</option><option v-for="c in sortedCompanies" :key="c.id" :value="c.id">{{c.name}}</option></select><small v-if="!r.companyId && r.scannedCompanyName" class="scan-hint-inline">المقروء: {{ r.scannedCompanyName }}</small></div>
-            <div class="field"><label>النوع</label><select v-model="r.direction" class="input"><option value="export">تصدير</option><option value="import">استيراد</option></select></div>
-            <div v-if="r.direction === 'export'" class="field"><label>رقم البيان E</label><input v-model="r.declarationNo" class="input ltr-field" placeholder="رقم البيان"></div>
-            <div class="field"><label>اسم السائق <span>اختياري</span></label><input v-model="r.driverName" class="input"></div>
-            <div class="field"><label>رقم السيارة <span>اختياري</span></label><input v-model="r.vehicleNumber" class="input ltr-field"></div>
-            <div class="field"><label>البضاعة <span>اختياري</span></label><input v-model="r.goods" class="input"></div>
-          </div>
-        </article>
-        <div v-if="!directRows.length" class="empty-state compact"><b>لا توجد ملفات بعد</b><span>ارفع البيان ليُقرأ ويُجهّز للأرشفة.</span></div>
-      </div>
-      <div v-if="directRows.length" class="create-actions"><button class="btn primary large" type="button" :disabled="directBusy || directRows.some(r => r.scanning)" @click="createDirect">إنشاء وأرشفة {{ directRows.length > 1 ? directRows.length + ' معاملات' : 'المعاملة' }}</button></div>
     </main>
 
     <aside class="create-aside">
@@ -384,13 +339,12 @@ async function createDirect() {
         <b>طريقة الإنشاء</b>
         <button type="button" class="mode-option" :class="{on: mode==='single'}" @click="mode='single'"><b>معاملة واحدة</b><small>أو عدة معاملات لنفس الشركة مع مستند لكل واحدة</small></button>
         <button type="button" class="mode-option" :class="{on: mode==='batch'}" @click="mode='batch'"><b>أكثر من معاملة بالسكنر</b><small>ارفع عدة ملفات؛ تُقرأ وتُحفظ مسودات للمراجعة</small></button>
-        <button type="button" class="mode-option" :class="{on: mode==='direct'}" @click="mode='direct'"><b>أرشفة مباشرة (بيان)</b><small>ارفع البيان/كشف البضاعة؛ يُقرأ وتُنشأ معاملة مؤرشفة فوراً</small></button>
       </section>
       <section v-if="mode==='single'" class="card create-summary-card">
         <div class="summary-status"><span :class="{ready}"></span><div><b>{{ ready ? 'جاهزة للإنشاء' : 'بيانات غير مكتملة' }}</b><small>الشركة، النوع، السائق، السيارة، المستند</small></div></div>
         <div class="summary-list"><div><span>الشركة</span><b>{{ selectedCompany?.name || 'لم تُحدد' }}</b></div><div><span>النوع</span><b>{{ form.direction === 'export' ? 'تصدير' : form.direction === 'import' ? 'استيراد' : '—' }}</b></div><div><span>عدد المعاملات</span><b>{{ rows.length }}</b></div><div><span>المستندات</span><b>{{ rows.filter(r=>r.files.length).length }} من {{ rows.length }}</b></div></div>
       </section>
-      <section class="create-tip"><b>بعد الإنشاء</b><p>تصل المعاملة لموظف الأسكودة أولاً، ثم يختار المخلّص أي مرحلة أنجزها.</p></section>
+      <section class="create-tip"><b>زرّان للإنشاء</b><p><b>إنشاء المعاملة</b>: تبدأ من الأسكودة وتمرّ بالمراحل. <b>أرشفة مباشرة</b>: للبيانات الجاهزة — تُنشأ مكتملة وتدخل الأرشيف فوراً (السائق والسيارة اختياريان).</p></section>
     </aside>
   </div>
   <div v-if="toast" class="toast">{{ toast }}</div>
