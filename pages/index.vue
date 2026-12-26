@@ -15,6 +15,7 @@ const stageCounts = computed(() => {
 const recent = computed(() => active.value.slice(0,10))
 function fmt(n:number){return new Intl.NumberFormat('ar-IQ').format(n)}
 const unifiedOff = computed(() => useSession().platform.value.unifiedMaintenance)
+const { canSee } = useSession()
 function stageLink(key:string){ if(key==='unified') return unifiedOff.value ? '/transactions' : '/unified-procedure'; if(key==='asycuda') return '/asycuda'; if(key==='archive') return '/archive'; return `/transactions?stage=${key}` }
 </script>
 <template>
@@ -25,7 +26,7 @@ function stageLink(key:string){ if(key==='unified') return unifiedOff.value ? '/
       <p>نظرة سريعة على حركة المعاملات اليوم، أماكنها الحالية، وما يحتاج تدخلك.</p>
     </div>
     <div class="hero-actions">
-      <NuxtLink to="/transactions/new" class="btn primary btn-strong">+ معاملة جديدة</NuxtLink>
+      <NuxtLink v-if="canSee('transactions_new')" to="/transactions/new" class="btn primary btn-strong">+ معاملة جديدة</NuxtLink>
       <NuxtLink v-if="!unifiedOff" to="/unified-procedure" class="btn ghost">رقم الإجراء الموحد</NuxtLink>
     </div>
   </section>

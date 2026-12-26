@@ -105,6 +105,31 @@ export async function buildDailyArchive(event: H3Event, tenantId: string, day: s
 
 const baghdadTimeShort = () => new Date(Date.now() + 3 * 3600_000).toISOString().slice(11, 16).replace(':', '')
 
+/** تنزيل مخصّص: PDF للمعاملات المحددة من اليوم وPDF آخر للباقي. ملفات مؤقتة (يوم واحد) لا تُحفظ في قائمة الأرشيف السحابي. */
+export async function buildSplitSelection(event: H3Event, tenantId: string, day: string, ids: string[], user?: { role?: string; name?: string } | null, withDocs = true) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw createError({ statusCode: 400, statusMessage: 'تاريخ غير صالح' })
+  const idset = new Set((ids || []).map(String))
+  if (!idset.size) throw createError({ statusCode: 400, statusMessage: 'لم تُحدد أي معاملة' })
+  const feeItems = await getFeeItems(event, tenantId)
+  const [state, tenant] = await Promise.all([getSharedState(event, tenantId), getTenant(event, tenantId)])
+  const all = transactionsOfDay(state.transactions, day)
+  const selected = all.filter(t => idset.has(t.id))
+  const rest = all.filter(t => !idset.has(t.id))
+  if (!selected.length) throw createError({ statusCode: 400, statusMessage: 'المعاملات المحددة ليست ضمن معاملات اليوم' })
+  const tn = tenant?.name || '', by = archiveByLine(user)
+  const ps = await buildPair(event, tenantId, tn, selected, feeItems, `أرشيف مختار يوم ${day}`, `split_sel_${day}`, 24 * 3600, by, withDocs)
+  const out: any = {
+    day,
+    selected: { count: ps.tx.count, total: ps.tx.total, txFileId: ps.txFileId, txName: `معاملات-مختارة-${day}.pdf`, txSize: ps.tx.bytes.length, ...(ps.unload ? { unloadFileId: ps.unload.fileId, unloadName: `تفريغ-مختار-${day}.pdf`, unloadSize: ps.unload.size, unloadCount: ps.unload.count } : {}) },
+    rest: null as any
+  }
+  if (rest.length) {
+    const pr = await buildPair(event, tenantId, tn, rest, feeItems, `أرشيف الباقي يوم ${day}`, `split_rest_${day}`, 24 * 3600, by, withDocs)
+    out.rest = { count: pr.tx.count, total: pr.tx.total, txFileId: pr.txFileId, txName: `معاملات-الباقي-${day}.pdf`, txSize: pr.tx.bytes.length, ...(pr.unload ? { unloadFileId: pr.unload.fileId, unloadName: `تفريغ-الباقي-${day}.pdf`, unloadSize: pr.unload.size, unloadCount: pr.unload.count } : {}) }
+  }
+  return out
+}
+
 /** تصدير المعاملات: ملفات مستقلة لكل يوم (المعاملات + أرشيف التفريغ إن وُجد)، فلا تختلط معاملات تاريخين.
  * الملفات مؤقتة (يوم واحد) للتنزيل. الحد 31 يوماً في الطلب الواحد. */
 export async function buildExportByDay(event: H3Event, tenantId: string, from = '', to = '', user?: { role?: string; name?: string } | null, withDocs = true) {

@@ -7,6 +7,7 @@ import { normalizeArabic } from '~/utils/companyMatch'
 
 const route = useRoute(); const router = useRouter()
 const { transactions, companies, completeMany, isFinished, blockedStage } = useTransactions()
+const { canSee } = useSession()
 const nowTick = ref(Date.now()); let tickTimer: any
 onMounted(() => { tickTimer = setInterval(() => nowTick.value = Date.now(), 30000) }); onBeforeUnmount(() => clearInterval(tickTimer))
 const late = (t: Transaction) => { const d = delayInfo(t, nowTick.value); return d?.late ? d : null }
@@ -72,6 +73,27 @@ function finish(targets: Transaction[]) {
 function progress(t: Transaction) { const done = t.stages.filter(s => s.status === 'done').length; return `${done}/${t.stages.length}` }
 function count(g: { list: Transaction[] }, d: string) { return g.list.filter(t => (t.direction || 'import') === d).length }
 const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).length)
+
+// ---- إنجاز مرحلة لكل الشركات والمعاملات دفعة واحدة ----
+const allPicker = ref(false)
+const allPick = ref<{ key: string; label: string } | null>(null)
+const allStageOptions = computed(() => {
+  const dirs = [...new Set(open.value.map(t => t.direction || 'import'))]
+  return dirs.map(d => ({
+    direction: d,
+    stages: workStagesFor(d).map(([key, label]) => ({ key, label, pending: open.value.filter(t => (t.direction || 'import') === d && t.stages.some(s => s.key === key && s.status !== 'done')).length }))
+  }))
+})
+const allPendingFor = computed(() => allPick.value ? open.value.filter(t => t.stages.some(s => s.key === allPick.value!.key && s.status !== 'done')) : [])
+function pickAllStage(key: string, label: string) { allPick.value = { key, label }; allPicker.value = false }
+function finishAll() {
+  if (!allPick.value) return
+  const targets = allPendingFor.value
+  if (!targets.length) { allPick.value = null; return alert('لا توجد معاملات في هذه المرحلة') }
+  const r = completeMany(targets, allPick.value.key)
+  const label = allPick.value.label; allPick.value = null
+  notify(r.failed.length ? `تم إنجاز ${label} لـ ${r.completed.length} في كل الشركات، وتعذر ${r.failed.length} (متوقفة بمشكلة)` : `تم إنجاز ${label} لـ ${r.completed.length} معاملة في كل الشركات`)
+}
 </script>
 
 <template>
@@ -81,7 +103,7 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
     <div class="ops-header-actions">
       <button v-if="group" class="btn ghost" @click="selectCompany('')">→ كل الشركات</button>
       <div v-else class="search-field"><span>⌕</span><input v-model="q" placeholder="بحث بالشركة أو السائق أو السيارة"></div>
-      <NuxtLink to="/transactions/new" class="btn primary">+ معاملة جديدة</NuxtLink>
+      <NuxtLink v-if="canSee('transactions_new')" to="/transactions/new" class="btn primary">+ معاملة جديدة</NuxtLink>
     </div>
   </header>
 
@@ -91,6 +113,24 @@ const blockedCount = computed(() => open.value.filter(t => blockedStage(t)).leng
       <span>استيراد <b>{{ open.filter(t => (t.direction||'import') === 'import').length }}</b></span>
       <span>تصدير <b>{{ open.filter(t => t.direction === 'export').length }}</b></span>
       <span v-if="blockedCount" class="warn">متوقفة بمشكلة <b>{{ blockedCount }}</b></span>
+    </div>
+
+    <div v-if="open.length" class="all-stage-bar">
+      <div class="stage-arrow-wrap">
+        <button class="btn primary" @click="allPicker = !allPicker">إنجاز مرحلة لكل الشركات {{ allPicker ? '▲' : '▼' }}</button>
+        <div v-if="allPicker" class="stage-menu-backdrop" @click="allPicker = false"></div>
+        <div v-if="allPicker" class="stage-menu">
+          <div class="stage-menu-title"><b>أي مرحلة أنجزت؟ (لكل الشركات)</b><button type="button" class="sheet-close" @click="allPicker = false">×</button></div>
+          <div v-for="g in allStageOptions" :key="g.direction" class="stage-menu-group">
+            <small>مراحل {{ directionLabel(g.direction) }}</small>
+            <button v-for="s in g.stages" :key="s.key" type="button" :disabled="!s.pending" @click="pickAllStage(s.key, s.label)"><span>{{ s.label }}</span><b>{{ s.pending }}</b></button>
+          </div>
+        </div>
+      </div>
+      <div v-if="allPick" class="pick-choice">
+        <b>مرحلة {{ allPick.label }}: {{ allPendingFor.length }} معاملة في كل الشركات لم تُنجز بعد</b>
+        <div class="right-actions"><button class="btn primary" @click="finishAll">إنجاز لكل الشركات</button><button class="btn ghost" @click="allPick = null">إلغاء</button></div>
+      </div>
     </div>
     <section class="company-cards">
       <button v-for="g in groups" :key="g.key" type="button" class="company-card" @click="selectCompany(g.key)">
